@@ -661,15 +661,20 @@ export interface ApiConfigurationConfiguration
     draftAndPublish: true;
   };
   attributes: {
+    cardTax: Schema.Attribute.Decimal & Schema.Attribute.Required;
     configCreatedAt: Schema.Attribute.DateTime & Schema.Attribute.Required;
     contactPhone: Schema.Attribute.String & Schema.Attribute.Required;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     deliveredEncargos: Schema.Attribute.Integer & Schema.Attribute.Required;
+    farDeliveryTax: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainPercentForBusiness: Schema.Attribute.Integer &
       Schema.Attribute.Required;
+    generalMessage: Schema.Attribute.String;
+    localDeliveryTax: Schema.Attribute.Integer & Schema.Attribute.Required;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localFarDeliveryTax: Schema.Attribute.Integer & Schema.Attribute.Required;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
       'api::configuration.configuration'
@@ -691,6 +696,50 @@ export interface ApiConfigurationConfiguration
   };
 }
 
+export interface ApiEncargarEncargar extends Struct.CollectionTypeSchema {
+  collectionName: 'encargars';
+  info: {
+    displayName: 'Encargar';
+    pluralName: 'encargars';
+    singularName: 'encargar';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    category: Schema.Attribute.String & Schema.Attribute.Required;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    deliveredTime: Schema.Attribute.Integer & Schema.Attribute.Required;
+    encargarId: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    finalPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
+    isActive: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<true>;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::encargar.encargar'
+    > &
+      Schema.Attribute.Private;
+    postedDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
+    productDescription: Schema.Attribute.Text;
+    productImage: Schema.Attribute.Media<'images' | 'files'> &
+      Schema.Attribute.Required;
+    productLink: Schema.Attribute.String & Schema.Attribute.Required;
+    productName: Schema.Attribute.String;
+    publishedAt: Schema.Attribute.DateTime;
+    sentBy: Schema.Attribute.String & Schema.Attribute.Required;
+    shopName: Schema.Attribute.String & Schema.Attribute.Required;
+    shopPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    weight: Schema.Attribute.Decimal & Schema.Attribute.Required;
+  };
+}
+
 export interface ApiEncargoEncargo extends Struct.CollectionTypeSchema {
   collectionName: 'encargos';
   info: {
@@ -703,6 +752,7 @@ export interface ApiEncargoEncargo extends Struct.CollectionTypeSchema {
   };
   attributes: {
     arrivedAt: Schema.Attribute.DateTime;
+    category: Schema.Attribute.String;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -771,6 +821,53 @@ export interface ApiGlobalGlobal extends Struct.SingleTypeSchema {
   };
 }
 
+export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
+  collectionName: 'orders';
+  info: {
+    displayName: 'Order';
+    pluralName: 'orders';
+    singularName: 'order';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    basePrice: Schema.Attribute.Integer;
+    cancelledAt: Schema.Attribute.DateTime;
+    clientDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    clientName: Schema.Attribute.String;
+    clientPhoneNumber: Schema.Attribute.String & Schema.Attribute.Required;
+    confirmedAt: Schema.Attribute.DateTime;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    deliveredAt: Schema.Attribute.DateTime;
+    deliveryAddress: Schema.Attribute.Text & Schema.Attribute.Required;
+    discountAmount: Schema.Attribute.Integer;
+    discountLabel: Schema.Attribute.String;
+    discountPercent: Schema.Attribute.Decimal;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<'oneToMany', 'api::order.order'> &
+      Schema.Attribute.Private;
+    note: Schema.Attribute.Text;
+    orderCode: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    pointsEarned: Schema.Attribute.Integer;
+    productCategory: Schema.Attribute.String;
+    productDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    productImage: Schema.Attribute.Media<'images' | 'files'>;
+    productName: Schema.Attribute.String & Schema.Attribute.Required;
+    productPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    reservationExpiresAt: Schema.Attribute.DateTime;
+    status: Schema.Attribute.String & Schema.Attribute.Required;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiProductProduct extends Struct.CollectionTypeSchema {
   collectionName: 'products';
   info: {
@@ -788,13 +885,18 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    dateReturnedFromVendor: Schema.Attribute.DateTime;
     dateTakenByVendor: Schema.Attribute.DateTime;
     deliveredStatus: Schema.Attribute.String & Schema.Attribute.Required;
+    discountAplicable: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainPercent: Schema.Attribute.Integer &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<30>;
     gainPlanned: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainReal: Schema.Attribute.Integer & Schema.Attribute.Required;
+    isInDiscount: Schema.Attribute.Boolean &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<false>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
@@ -802,23 +904,28 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     > &
       Schema.Attribute.Private;
     poundPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
+    preAsignedTo: Schema.Attribute.String;
     productCreatedAt: Schema.Attribute.DateTime & Schema.Attribute.Required;
     productDescription: Schema.Attribute.String & Schema.Attribute.Required;
     productImage: Schema.Attribute.Media<'images' | 'files' | 'videos', true> &
       Schema.Attribute.Required;
     publishedAt: Schema.Attribute.DateTime;
+    reservedForOrder: Schema.Attribute.String;
+    reservedUntil: Schema.Attribute.DateTime;
     sellPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
     sentBy: Schema.Attribute.String & Schema.Attribute.Required;
     shopName: Schema.Attribute.String & Schema.Attribute.Required;
     shopPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
     soldDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
     soldPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
+    soldToClient: Schema.Attribute.String;
     takenByVendor: Schema.Attribute.String & Schema.Attribute.Required;
     totalCost: Schema.Attribute.Integer & Schema.Attribute.Required;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     usdPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
+    videoUrl: Schema.Attribute.String;
     weight: Schema.Attribute.Decimal & Schema.Attribute.Required;
   };
 }
@@ -1411,16 +1518,25 @@ export interface PluginUsersPermissionsUser
   };
   attributes: {
     blocked: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    bronceDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
+    clientCategory: Schema.Attribute.String & Schema.Attribute.Required;
+    clientName: Schema.Attribute.String;
+    clientPhoneNumber: Schema.Attribute.String & Schema.Attribute.Required;
+    clientTotalPurchases: Schema.Attribute.Integer & Schema.Attribute.Required;
     confirmationToken: Schema.Attribute.String & Schema.Attribute.Private;
     confirmed: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    earnedPoints: Schema.Attribute.Integer & Schema.Attribute.Required;
     email: Schema.Attribute.Email &
       Schema.Attribute.Required &
       Schema.Attribute.SetMinMaxLength<{
         minLength: 6;
       }>;
+    firstDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
+    givenReferalCode: Schema.Attribute.String;
+    goldDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
@@ -1434,11 +1550,14 @@ export interface PluginUsersPermissionsUser
       }>;
     provider: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    referalCode: Schema.Attribute.String;
+    registerDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
     resetPasswordToken: Schema.Attribute.String & Schema.Attribute.Private;
     role: Schema.Attribute.Relation<
       'manyToOne',
       'plugin::users-permissions.role'
     >;
+    silverDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1448,6 +1567,7 @@ export interface PluginUsersPermissionsUser
       Schema.Attribute.SetMinMaxLength<{
         minLength: 3;
       }>;
+    userPicture: Schema.Attribute.Media<'images' | 'files'>;
   };
 }
 
@@ -1469,8 +1589,10 @@ declare module '@strapi/strapi' {
       'api::cash.cash': ApiCashCash;
       'api::category.category': ApiCategoryCategory;
       'api::configuration.configuration': ApiConfigurationConfiguration;
+      'api::encargar.encargar': ApiEncargarEncargar;
       'api::encargo.encargo': ApiEncargoEncargo;
       'api::global.global': ApiGlobalGlobal;
+      'api::order.order': ApiOrderOrder;
       'api::product.product': ApiProductProduct;
       'api::shopping.shopping': ApiShoppingShopping;
       'api::tax.tax': ApiTaxTax;

@@ -1,0 +1,75 @@
+{
+  "kind": "collectionType",
+  "collectionName": "encargars",
+  "info": {
+    "singularName": "encargar",
+    "pluralName": "encargars",
+    "displayName": "Encargar"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "encargarId": {
+      "type": "integer",
+      "required": true,
+      "unique": true
+    },
+    "shopName": {
+      "type": "string",
+      "required": true
+    },
+    "productName": {
+      "type": "string"
+    },
+    "productDescription": {
+      "type": "text"
+    },
+    "isActive": {
+      "type": "boolean",
+      "default": true
+    },
+    "productLink": {
+      "type": "string",
+      "required": true
+    },
+    "postedDate": {
+      "type": "datetime",
+      "required": true
+    },
+    "productImage": {
+      "type": "media",
+      "multiple": false,
+      "required": true,
+      "allowedTypes": [
+        "images",
+        "files"
+      ]
+    },
+    "shopPrice": {
+      "type": "decimal",
+      "required": true
+    },
+    "weight": {
+      "type": "decimal",
+      "required": true
+    },
+    "sentBy": {
+      "type": "string",
+      "required": true
+    },
+    "finalPrice": {
+      "type": "integer",
+      "required": true
+    },
+    "deliveredTime": {
+      "type": "integer",
+      "required": true
+    },
+    "category": {
+      "type": "string",
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,52 @@
+'use strict';
+
+module.exports = {
+  routes: [
+    {
+      method: 'GET',
+      path: '/clients',
+      handler: 'client.find',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'POST',
+      path: '/clients/register',
+      handler: 'client.register',
+      config: {
+        auth: false,
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'PUT',
+      path: '/clients/me',
+      handler: 'client.updateMe',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'GET',
+      path: '/clients/me',
+      handler: 'client.me',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'GET',
+      path: '/clients/me/history',
+      handler: 'client.history',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+  ],
+};

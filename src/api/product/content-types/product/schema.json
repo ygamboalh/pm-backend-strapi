@@ -97,6 +97,10 @@
       "type": "datetime",
       "required": false
     },
+    "dateReturnedFromVendor": {
+      "type": "datetime",
+      "required": false
+    },
     "gainPercent": {
       "type": "integer",
       "required": true,
@@ -104,6 +108,30 @@
     },
     "arrivedAt": {
       "type": "datetime"
+    },
+    "videoUrl": {
+      "type": "string"
+    },
+    "discountAplicable": {
+      "type": "integer",
+      "required": true
+    },
+    "isInDiscount": {
+      "type": "boolean",
+      "required": true,
+      "default": false
+    },
+    "soldToClient": {
+      "type": "string"
+    },
+    "reservedUntil": {
+      "type": "datetime"
+    },
+    "reservedForOrder": {
+      "type": "string"
+    },
+    "preAsignedTo": {
+      "type": "string"
     }
   }
 }

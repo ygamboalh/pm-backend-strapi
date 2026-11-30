@@ -5,11 +5,39 @@ function isInStock(product) {
   return !vendor || vendor === 'En stock' || vendor === 'No asignado';
 }
 
+function hasActiveReservation(product) {
+  if (!product.reservedUntil) return false;
+
+  const reservedUntil = new Date(product.reservedUntil).getTime();
+  return Number.isFinite(reservedUntil) && reservedUntil > Date.now();
+}
+
 function mediaUrl(media) {
   if (!media) return null;
   return (
     media.formats?.small?.url ||
     media.formats?.thumbnail?.url ||
+    media.url ||
+    null
+  );
+}
+
+function mediaLargeUrl(media) {
+  if (!media) return null;
+  return (
+    media.formats?.large?.url ||
+    media.url ||
+    media.formats?.medium?.url ||
+    media.formats?.small?.url ||
+    null
+  );
+}
+
+function mediaThumbUrl(media) {
+  if (!media) return null;
+  return (
+    media.formats?.thumbnail?.url ||
+    media.formats?.small?.url ||
     media.url ||
     null
   );
@@ -28,19 +56,58 @@ function mapProduct(product, status, usdPrice) {
   const rounded = Math.round(suggested / 1000) * 1000;
   const price = rounded > 0 ? rounded : suggested || Number(product.sellPrice) || 0;
 
+  const zelleRate = usd - 20;
+  const priceZelle =
+    zelleRate > 0 && price > 0 ? Math.ceil(price / zelleRate) : null;
+
   return {
     id: product.documentId,
     description: product.productDescription || 'Producto',
     category: product.category || 'Otros',
     price,
+    priceZelle,
     image: mediaUrl(product.productImage?.[0]),
+    imageThumb: mediaThumbUrl(product.productImage?.[0]),
+    imageLarge: mediaLargeUrl(product.productImage?.[0]),
+    videoUrl: product.videoUrl || null,
     status,
+  };
+}
+
+function mapEncargar(item, usdPrice) {
+  const image = item.productImage;
+  const usd = Number(usdPrice) || 0;
+  const finalPrice = Number(item.finalPrice) || 0;
+  const zelleRate = usd - 20;
+  const priceZelle =
+    zelleRate > 0 && finalPrice > 0
+      ? Math.ceil(finalPrice / zelleRate)
+      : null;
+
+  return {
+    id: item.documentId,
+    encargarId: item.encargarId,
+    name: item.productName || 'Producto por encargo',
+    description: item.productDescription || '',
+    category: item.category || '',
+    shopName: item.shopName || '',
+    link: item.productLink || '',
+    image: mediaUrl(image),
+    imageThumb: mediaThumbUrl(image),
+    imageLarge: mediaLargeUrl(image),
+    shopPrice: Number(item.shopPrice) || 0,
+    finalPrice,
+    priceZelle,
+    weight: Number(item.weight) || 0,
+    sentBy: item.sentBy || '',
+    deliveredTime: Number(item.deliveredTime) || 0,
+    postedDate: item.postedDate || null,
   };
 }
 
 module.exports = {
   async index(ctx) {
-    const [configurations, products, types] = await Promise.all([
+    const [configurations, products, types, encargars] = await Promise.all([
       strapi.documents('api::configuration.configuration').findMany({
         status: 'published',
         sort: ['configCreatedAt:desc'],
@@ -57,6 +124,12 @@ module.exports = {
         sort: ['typeId:asc'],
         limit: 100,
       }),
+      strapi.documents('api::encargar.encargar').findMany({
+        status: 'published',
+        populate: ['productImage'],
+        sort: ['postedDate:desc'],
+        limit: 200,
+      }),
     ]);
 
     const configuration = configurations[0] || {};
@@ -64,11 +137,27 @@ module.exports = {
       (product) => product.category !== 'Conjunto',
     );
 
+    const resourceFolders = await strapi.db
+      .query('plugin::upload.folder')
+      .findMany({
+        where: { name: { $in: ['resource', 'resources'] } },
+        select: ['path'],
+      });
+    const resourcePaths = (resourceFolders || []).map((folder) => folder.path);
+    const resourceFiles =
+      resourcePaths.length > 0
+        ? await strapi.db.query('plugin::upload.file').findMany({
+            where: { folderPath: { $in: resourcePaths } },
+            orderBy: { name: 'asc' },
+          })
+        : [];
+
     const available = visibleProducts
       .filter(
         (product) =>
           ['Recibido', 'Disponible'].includes(product.deliveredStatus) &&
-          isInStock(product),
+          isInStock(product) &&
+          !hasActiveReservation(product),
       )
       .map((product) => mapProduct(product, 'available', configuration.usdPrice));
 
@@ -83,9 +172,22 @@ module.exports = {
 
     ctx.body = {
       whatsappNumber: configuration.contactPhone || '',
+      generalMessage: configuration.generalMessage || '',
+      transferPercent: Number(configuration.transferPercent) || 0,
+      localDeliveryTax: Number(configuration.localDeliveryTax) || 0,
+      localFarDeliveryTax: Number(configuration.localFarDeliveryTax) || 0,
+      farDeliveryTax: Number(configuration.farDeliveryTax) || 0,
       categories,
+      resources: (resourceFiles || []).map((file) => ({
+        name: file.name,
+        url: mediaLargeUrl(file) || file.url,
+        thumb: mediaThumbUrl(file) || file.url,
+      })),
       available,
       coming,
+      encargar: (encargars || [])
+        .filter((item) => item.isActive !== false)
+        .map((item) => mapEncargar(item, configuration.usdPrice)),
     };
   },
 };

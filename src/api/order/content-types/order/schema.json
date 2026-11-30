@@ -1,0 +1,92 @@
+{
+  "kind": "collectionType",
+  "collectionName": "orders",
+  "info": {
+    "singularName": "order",
+    "pluralName": "orders",
+    "displayName": "Order"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "orderCode": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "status": {
+      "type": "string",
+      "required": true
+    },
+    "clientDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "clientName": {
+      "type": "string"
+    },
+    "clientPhoneNumber": {
+      "type": "string",
+      "required": true
+    },
+    "productDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "productName": {
+      "type": "string",
+      "required": true
+    },
+    "productCategory": {
+      "type": "string"
+    },
+    "productPrice": {
+      "type": "integer",
+      "required": true
+    },
+    "basePrice": {
+      "type": "integer"
+    },
+    "discountPercent": {
+      "type": "decimal"
+    },
+    "discountAmount": {
+      "type": "integer"
+    },
+    "discountLabel": {
+      "type": "string"
+    },
+    "pointsEarned": {
+      "type": "integer"
+    },
+    "productImage": {
+      "type": "media",
+      "multiple": false,
+      "allowedTypes": [
+        "images",
+        "files"
+      ]
+    },
+    "note": {
+      "type": "text"
+    },
+    "deliveryAddress": {
+      "type": "text",
+      "required": true
+    },
+    "confirmedAt": {
+      "type": "datetime"
+    },
+    "deliveredAt": {
+      "type": "datetime"
+    },
+    "cancelledAt": {
+      "type": "datetime"
+    },
+    "reservationExpiresAt": {
+      "type": "datetime"
+    }
+  }
+}

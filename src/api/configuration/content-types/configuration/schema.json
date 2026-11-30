@@ -62,6 +62,26 @@
     "contactPhone": {
       "type": "string",
       "required": true
+    },
+    "localDeliveryTax": {
+      "type": "integer",
+      "required": true
+    },
+    "localFarDeliveryTax": {
+      "type": "integer",
+      "required": true
+    },
+    "farDeliveryTax": {
+      "type": "integer",
+      "required": true
+    },
+    "cardTax": {
+      "type": "decimal",
+      "required": true
+    },
+    "generalMessage": {
+      "type": "string",
+      "required": false
     }
   }
 }

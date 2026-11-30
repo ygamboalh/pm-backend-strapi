@@ -1,10 +1,10 @@
 'use strict';
 
-async function grantPermissions(strapi, uid, actions) {
+async function grantPermissions(strapi, uid, actions, roleType = 'authenticated') {
   try {
     const role = await strapi
       .query('plugin::users-permissions.role')
-      .findOne({ where: { type: 'authenticated' } });
+      .findOne({ where: { type: roleType } });
 
     if (!role) return;
 
@@ -50,5 +50,53 @@ module.exports = {
       'delete',
     ]);
     await grantPermissions(strapi, 'api::types.types', ['find', 'findOne']);
+    await grantPermissions(strapi, 'api::client.client', ['find']);
+    await grantPermissions(
+      strapi,
+      'plugin::users-permissions.user',
+      ['me'],
+      'client',
+    );
+    await grantPermissions(strapi, 'api::client.client', ['updateMe'], 'client');
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['updateMe'],
+      'authenticated',
+    );
+    await grantPermissions(strapi, 'api::client.client', ['me'], 'client');
+    await grantPermissions(strapi, 'api::client.client', ['history'], 'client');
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['me'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['history'],
+      'authenticated',
+    );
+    await grantPermissions(strapi, 'api::order.order', ['create', 'mine'], 'client');
+    await grantPermissions(
+      strapi,
+      'api::order.order',
+      ['find', 'updateStatus', 'create', 'mine'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::link-preview.link-preview',
+      ['preview'],
+      'authenticated',
+    );
+    await grantPermissions(strapi, 'api::encargar.encargar', [
+      'find',
+      'findOne',
+      'create',
+      'update',
+      'delete',
+    ]);
   },
 };
