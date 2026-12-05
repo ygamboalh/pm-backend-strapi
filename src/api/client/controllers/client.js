@@ -398,6 +398,99 @@ module.exports = {
     };
   },
 
+  async cancelRequest(ctx) {
+    const authUser = ctx.state.user;
+
+    if (!authUser) {
+      ctx.throw(401, 'Inicia sesión para cancelar tus solicitudes');
+    }
+
+    const user = await strapi.db.query(USER_UID).findOne({
+      where: { id: authUser.id },
+    });
+
+    if (!user) {
+      ctx.throw(404, 'No se encontró tu cuenta');
+    }
+
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const type = normalizeText(body.type).toLowerCase();
+    const documentId = normalizeText(body.documentId);
+
+    if (!documentId) {
+      ctx.throw(400, 'Selecciona la solicitud que quieres cancelar');
+    }
+
+    const userKey = user.documentId || String(user.id);
+
+    if (type === 'order' || type === 'pedido' || type === 'reserva') {
+      const order = await strapi.db
+        .query('api::order.order')
+        .findOne({ where: { documentId } });
+
+      if (!order) {
+        ctx.throw(404, 'No se encontró el pedido');
+      }
+
+      if (String(order.clientDocumentId) !== String(userKey)) {
+        ctx.throw(403, 'No puedes cancelar este pedido');
+      }
+
+      if (!['Pendiente', 'Confirmada', 'Reservado'].includes(order.status)) {
+        ctx.throw(400, 'Este pedido ya no se puede cancelar');
+      }
+
+      await strapi.db.query('api::product.product').updateMany({
+        where: {
+          documentId: order.productDocumentId,
+          reservedForOrder: order.orderCode,
+        },
+        data: { reservedUntil: null, reservedForOrder: null },
+      });
+
+      await strapi.db.query('api::order.order').update({
+        where: { documentId },
+        data: {
+          status: 'Cancelada por el usuario',
+          cancelledAt: new Date().toISOString(),
+        },
+      });
+
+      ctx.body = { data: { ok: true, type: 'order' } };
+      return;
+    }
+
+    if (type === 'encargo') {
+      const encargo = await strapi.db
+        .query('api::encargo.encargo')
+        .findOne({ where: { documentId } });
+
+      if (!encargo) {
+        ctx.throw(404, 'No se encontró el encargo');
+      }
+
+      if (
+        !phonesMatch(encargo.ownerPhoneNumber, user.clientPhoneNumber)
+      ) {
+        ctx.throw(403, 'No puedes cancelar este encargo');
+      }
+
+      if (encargo.deliveredStatus === 'Entregado') {
+        ctx.throw(400, 'Este encargo ya fue entregado');
+      }
+
+      await strapi.db.query('api::encargo.encargo').update({
+        where: { documentId },
+        data: { deliveredStatus: 'Cancelada por el usuario' },
+      });
+
+      ctx.body = { data: { ok: true, type: 'encargo' } };
+      return;
+    }
+
+    ctx.throw(400, 'Tipo de solicitud no válido');
+  },
+
   async updateMe(ctx) {
     const authUser = ctx.state.user;
 

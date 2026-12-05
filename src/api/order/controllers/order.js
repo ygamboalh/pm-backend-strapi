@@ -35,6 +35,12 @@ function buildOrderCode() {
 }
 
 function computeStorePrice(product, configuration) {
+  const sellPrice = Number(product.sellPrice) || 0;
+
+  // Se usa el precio de venta normal del producto. El cálculo con el USD
+  // actual solo aplica cuando el producto no tiene precio definido.
+  if (sellPrice > 0) return sellPrice;
+
   const usd = Number(configuration?.usdPrice) || 0;
   const shopPrice = Number(product.shopPrice) || 0;
   const poundPrice = Number(product.poundPrice) || 0;
@@ -46,7 +52,7 @@ function computeStorePrice(product, configuration) {
     cost > 0 ? Math.round(cost * (1 + gainPercent / 100)) : 0;
   const rounded = Math.round(suggested / 1000) * 1000;
 
-  return rounded > 0 ? rounded : suggested || Number(product.sellPrice) || 0;
+  return rounded > 0 ? rounded : suggested;
 }
 
 function mapOrder(order) {  return {
@@ -102,6 +108,13 @@ async function releaseExpiredReservations() {
     where: { reservedUntil: { $lt: now } },
     data: { reservedUntil: null, reservedForOrder: null },
   });
+}
+
+function hasActiveReservation(product) {
+  if (!product?.reservedUntil) return false;
+
+  const reservedUntil = new Date(product.reservedUntil).getTime();
+  return Number.isFinite(reservedUntil) && reservedUntil > Date.now();
 }
 
 async function expireStaleOrders() {
@@ -427,6 +440,106 @@ module.exports = {
     }
   },
 
+  async reserve(ctx) {
+    const user = await getAuthUser(ctx);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const productDocumentId = normalizeText(body.productDocumentId);
+    const deliveryAddress =
+      normalizeText(body.deliveryAddress) || 'Por determinar';
+    const phone =
+      normalizeText(body.phone) || normalizeText(user.clientPhoneNumber);
+
+    if (!productDocumentId) {
+      ctx.throw(400, 'Selecciona un producto');
+    }
+
+    if (!phone) {
+      ctx.throw(400, 'Añade tu teléfono en el perfil antes de reservar');
+    }
+
+    await releaseExpiredReservations();
+
+    const product = await strapi.documents(PRODUCT_UID).findOne({
+      documentId: productDocumentId,
+      status: 'published',
+      populate: ['productImage'],
+    });
+
+    if (!product) {
+      ctx.throw(404, 'El producto ya no está disponible');
+    }
+
+    if (product.deliveredStatus !== 'Comprado') {
+      ctx.throw(409, 'Este producto ya está disponible para comprar');
+    }
+
+    if (hasActiveReservation(product)) {
+      ctx.throw(409, 'Ese producto acaba de ser reservado por otro cliente');
+    }
+
+    const orderCode = buildOrderCode();
+    // Las reservas de productos en camino no vencen: se mantienen hasta que
+    // el artículo llegue y el administrador gestione la reserva.
+    const reservationExpiresAt = new Date(
+      Date.now() + 5 * 365 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    const reservation = await strapi.db.query(PRODUCT_UID).updateMany({
+      where: {
+        documentId: productDocumentId,
+        deliveredStatus: 'Comprado',
+        reservedUntil: { $null: true },
+      },
+      data: {
+        reservedUntil: reservationExpiresAt,
+        reservedForOrder: orderCode,
+      },
+    });
+    const reservedCount =
+      typeof reservation === 'number'
+        ? reservation
+        : Number(reservation?.count) || 0;
+
+    if (!reservedCount) {
+      ctx.throw(409, 'Ese producto acaba de ser reservado por otro cliente');
+    }
+
+    const image = firstMedia(product.productImage);
+
+    try {
+      const created = await strapi.db.query(ORDER_UID).create({
+        data: {
+          orderCode,
+          status: 'Reservado',
+          clientDocumentId: user.documentId || String(user.id),
+          clientName: user.clientName || user.username || 'Cliente',
+          clientPhoneNumber: phone,
+          productDocumentId,
+          productName: product.productDescription || 'Producto',
+          productCategory: product.category || '',
+          productPrice: 0,
+          basePrice: 0,
+          discountPercent: 0,
+          discountAmount: 0,
+          ...(image?.id ? { productImage: image.id } : {}),
+          note: normalizeText(body.note).slice(0, 500) || null,
+          deliveryAddress,
+          reservationExpiresAt: null,
+        },
+      });
+
+      const order = await strapi.db.query(ORDER_UID).findOne({
+        where: { documentId: created.documentId },
+        populate: ['productImage'],
+      });
+
+      ctx.body = { data: mapOrder(order) };
+    } catch (error) {
+      await releaseReservation(orderCode);
+      throw error;
+    }
+  },
+
   async mine(ctx) {
     const user = await getAuthUser(ctx);
     await expireStaleOrders();
@@ -486,6 +599,22 @@ module.exports = {
 
     if (['Entregada', 'Cancelada'].includes(order.status)) {
       ctx.throw(400, 'Este pedido ya está cerrado');
+    }
+
+    if (order.status === 'Reservado') {
+      if (status === 'Confirmada') {
+        if (!(Number(order.productPrice) > 0)) {
+          ctx.throw(
+            400,
+            'La reserva todavía no tiene precio. Marca el producto como recibido primero',
+          );
+        }
+      } else if (status !== 'Cancelada') {
+        ctx.throw(
+          400,
+          'La reserva se gestionará cuando el producto llegue a la tienda',
+        );
+      }
     }
 
     if (order.status === status) {

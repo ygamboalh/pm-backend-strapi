@@ -78,11 +78,17 @@ module.exports = {
       ['history'],
       'authenticated',
     );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['cancelRequest'],
+      'authenticated',
+    );
     await grantPermissions(strapi, 'api::order.order', ['create', 'mine'], 'client');
     await grantPermissions(
       strapi,
       'api::order.order',
-      ['find', 'updateStatus', 'create', 'mine'],
+      ['find', 'updateStatus', 'create', 'mine', 'reserve'],
       'authenticated',
     );
     await grantPermissions(

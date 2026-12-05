@@ -882,38 +882,41 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     arrivedAt: Schema.Attribute.DateTime;
     buyDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
     category: Schema.Attribute.String & Schema.Attribute.Required;
+    condition: Schema.Attribute.String;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     dateReturnedFromVendor: Schema.Attribute.DateTime;
     dateTakenByVendor: Schema.Attribute.DateTime;
     deliveredStatus: Schema.Attribute.String & Schema.Attribute.Required;
-    discountAplicable: Schema.Attribute.Integer & Schema.Attribute.Required;
+    discountAplicable: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     gainPercent: Schema.Attribute.Integer &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<30>;
     gainPlanned: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainReal: Schema.Attribute.Integer & Schema.Attribute.Required;
-    isInDiscount: Schema.Attribute.Boolean &
-      Schema.Attribute.Required &
-      Schema.Attribute.DefaultTo<false>;
+    isInDiscount: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
       'api::product.product'
     > &
       Schema.Attribute.Private;
+    longDescription: Schema.Attribute.String;
+    outPrice: Schema.Attribute.Integer;
     poundPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
     preAsignedTo: Schema.Attribute.String;
     productCreatedAt: Schema.Attribute.DateTime & Schema.Attribute.Required;
     productDescription: Schema.Attribute.String & Schema.Attribute.Required;
     productImage: Schema.Attribute.Media<'images' | 'files' | 'videos', true> &
       Schema.Attribute.Required;
+    productLink: Schema.Attribute.Text;
     publishedAt: Schema.Attribute.DateTime;
     reservedForOrder: Schema.Attribute.String;
     reservedUntil: Schema.Attribute.DateTime;
     sellPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
     sentBy: Schema.Attribute.String & Schema.Attribute.Required;
+    shippedAt: Schema.Attribute.DateTime;
     shopName: Schema.Attribute.String & Schema.Attribute.Required;
     shopPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
     soldDate: Schema.Attribute.DateTime & Schema.Attribute.Required;

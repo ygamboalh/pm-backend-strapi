@@ -49,12 +49,15 @@ function mapProduct(product, status, usdPrice) {
   const poundPrice = Number(product.poundPrice) || 0;
   const weight = Number(product.weight) || 0;
   const gainPercent = Number(product.gainPercent) || 0;
+  const sellPrice = Number(product.sellPrice) || 0;
 
   const cost = Math.round(shopPrice * usd * 1.12 + weight * poundPrice * usd);
   const suggested =
     cost > 0 ? Math.round(cost * (1 + gainPercent / 100)) : 0;
   const rounded = Math.round(suggested / 1000) * 1000;
-  const price = rounded > 0 ? rounded : suggested || Number(product.sellPrice) || 0;
+  // La tienda muestra el precio de venta definido en el producto; solo si no
+  // existe se calcula con el USD actual.
+  const price = sellPrice > 0 ? sellPrice : rounded > 0 ? rounded : suggested;
 
   const zelleRate = usd - 20;
   const priceZelle =
@@ -63,8 +66,11 @@ function mapProduct(product, status, usdPrice) {
   return {
     id: product.documentId,
     description: product.productDescription || 'Producto',
+    longDescription: product.longDescription || null,
     category: product.category || 'Otros',
+    condition: product.condition || null,
     price,
+    outPrice: Number(product.outPrice) || null,
     priceZelle,
     image: mediaUrl(product.productImage?.[0]),
     imageThumb: mediaThumbUrl(product.productImage?.[0]),
@@ -162,7 +168,20 @@ module.exports = {
       .map((product) => mapProduct(product, 'available', configuration.usdPrice));
 
     const coming = visibleProducts
-      .filter((product) => product.deliveredStatus === 'Comprado')
+      .filter(
+        (product) =>
+          product.deliveredStatus === 'Comprado' &&
+          !hasActiveReservation(product),
+      )
+      .sort((left, right) => {
+        const leftDate = new Date(
+          left.buyDate || left.productCreatedAt || 0,
+        ).getTime();
+        const rightDate = new Date(
+          right.buyDate || right.productCreatedAt || 0,
+        ).getTime();
+        return (leftDate || 0) - (rightDate || 0);
+      })
       .map((product) => mapProduct(product, 'coming', configuration.usdPrice));
 
     const categories = (types || [])

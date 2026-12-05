@@ -48,5 +48,14 @@ module.exports = {
         middlewares: [],
       },
     },
+    {
+      method: 'POST',
+      path: '/clients/me/cancel',
+      handler: 'client.cancelRequest',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
   ],
 };

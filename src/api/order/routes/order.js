@@ -12,6 +12,15 @@ module.exports = {
       },
     },
     {
+      method: 'POST',
+      path: '/orders/reserve',
+      handler: 'order.reserve',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
       method: 'GET',
       path: '/orders/mine',
       handler: 'order.mine',

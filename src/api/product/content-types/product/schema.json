@@ -114,11 +114,10 @@
     },
     "discountAplicable": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "isInDiscount": {
       "type": "boolean",
-      "required": true,
       "default": false
     },
     "soldToClient": {
@@ -132,6 +131,21 @@
     },
     "preAsignedTo": {
       "type": "string"
+    },
+    "condition": {
+      "type": "string"
+    },
+    "longDescription": {
+      "type": "string"
+    },
+    "outPrice": {
+      "type": "integer"
+    },
+    "productLink": {
+      "type": "text"
+    },
+    "shippedAt": {
+      "type": "datetime"
     }
   }
 }
