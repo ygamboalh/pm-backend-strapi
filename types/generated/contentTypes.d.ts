@@ -868,6 +868,45 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiProductModelProductModel
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'product_models';
+  info: {
+    displayName: 'ProductModel';
+    pluralName: 'product-models';
+    singularName: 'product-model';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    category: Schema.Attribute.String & Schema.Attribute.Required;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    description: Schema.Attribute.String & Schema.Attribute.Required;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::product-model.product-model'
+    > &
+      Schema.Attribute.Private;
+    longDescription: Schema.Attribute.String & Schema.Attribute.Required;
+    modelName: Schema.Attribute.String & Schema.Attribute.Required;
+    modelPhotoLink: Schema.Attribute.Media<
+      'images' | 'files' | 'videos' | 'audios',
+      true
+    > &
+      Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    videoLink: Schema.Attribute.String;
+    weight: Schema.Attribute.Decimal & Schema.Attribute.Required;
+  };
+}
+
 export interface ApiProductProduct extends Struct.CollectionTypeSchema {
   collectionName: 'products';
   info: {
@@ -1596,6 +1635,7 @@ declare module '@strapi/strapi' {
       'api::encargo.encargo': ApiEncargoEncargo;
       'api::global.global': ApiGlobalGlobal;
       'api::order.order': ApiOrderOrder;
+      'api::product-model.product-model': ApiProductModelProductModel;
       'api::product.product': ApiProductProduct;
       'api::shopping.shopping': ApiShoppingShopping;
       'api::tax.tax': ApiTaxTax;

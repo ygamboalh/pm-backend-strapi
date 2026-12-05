@@ -30,8 +30,8 @@
   },
   "devDependencies": {},
   "engines": {
-    "node": ">=22.0.0 <=26.x.x",
-    "npm": ">=6.0.0"
+    "node": "22.x",
+    "npm": ">=10"
   },
   "strapi": {
     "uuid": "1ad4d832-9eed-4d44-89b1-41ea39a593a8",

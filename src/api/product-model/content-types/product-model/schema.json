@@ -1,0 +1,49 @@
+{
+  "kind": "collectionType",
+  "collectionName": "product_models",
+  "info": {
+    "singularName": "product-model",
+    "pluralName": "product-models",
+    "displayName": "ProductModel"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "modelName": {
+      "type": "string",
+      "required": true
+    },
+    "category": {
+      "type": "string",
+      "required": true
+    },
+    "description": {
+      "type": "string",
+      "required": true
+    },
+    "longDescription": {
+      "type": "string",
+      "required": true
+    },
+    "videoLink": {
+      "type": "string"
+    },
+    "weight": {
+      "type": "decimal",
+      "required": true
+    },
+    "modelPhotoLink": {
+      "type": "media",
+      "multiple": true,
+      "required": true,
+      "allowedTypes": [
+        "images",
+        "files",
+        "videos",
+        "audios"
+      ]
+    }
+  }
+}
