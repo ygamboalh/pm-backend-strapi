@@ -10,17 +10,19 @@ function resolvePublicDir(env) {
 }
 
 /**
- * Comprueba si una ruta está sobre un punto de montaje distinto del sistema de
- * archivos raíz. En Railway, escribir fuera de un volumen montado significa
- * perder los datos en cada despliegue: mejor avisar fuerte en los logs.
+ * Comprueba si una ruta está en un dispositivo distinto al del sistema de
+ * archivos raíz. En un contenedor, la raíz es el sistema de archivos efímero;
+ * si un volumen está montado en la ruta, el `dev` del inodo cambia.
+ *
+ * Ojo: NO sirve comparar con el directorio padre (para `/data/data.db` el padre
+ * es `/data`, mismo dispositivo, y daría un falso negativo).
  */
 function isOnDedicatedMount(targetPath) {
   try {
     const target = fs.statSync(targetPath);
-    const parent = fs.statSync(path.dirname(targetPath));
+    const root = fs.statSync(path.parse(targetPath).root || '/');
 
-    // Si el inodo/device cambia respecto al padre, hay un montaje en medio.
-    return target.dev !== parent.dev;
+    return target.dev !== root.dev;
   } catch {
     return false;
   }
