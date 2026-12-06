@@ -139,3 +139,9 @@ backups/
 *.db
 *.db-wal
 *.db-shm
+
+############################
+# Railway
+############################
+# Configuración local del CLI: contiene IDs del proyecto y del entorno.
+.railway/
