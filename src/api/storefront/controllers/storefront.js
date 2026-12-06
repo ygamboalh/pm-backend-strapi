@@ -170,7 +170,9 @@ module.exports = {
     const coming = visibleProducts
       .filter(
         (product) =>
-          product.deliveredStatus === 'Comprado' &&
+          // "Comprado" (aún sin enviar) y "Enviado" (en tránsito) se muestran
+          // igual en la tienda: como productos que están por llegar.
+          ['Comprado', 'Enviado'].includes(product.deliveredStatus) &&
           !hasActiveReservation(product),
       )
       .sort((left, right) => {
