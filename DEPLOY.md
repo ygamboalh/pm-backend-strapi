@@ -93,6 +93,10 @@ git push origin main
 
 ### 3.2 Añadir el volumen
 
+> ⚠️ **Sin volumen no hay persistencia.** Es el error más caro: la app arranca,
+> funciona, y al redeployar desaparece todo. Railway borra el sistema de
+> archivos del contenedor en cada despliegue.
+
 1. Clic derecho en el servicio → **Attach Volume** (o `Ctrl/Cmd + K` → *Volume*).
 2. **Mount path**: `/data`
 
@@ -102,6 +106,24 @@ Con esto queda:
 /data/data.db      ← SQLite
 /data/uploads/     ← media (equivalente a public/uploads)
 ```
+
+**Cómo comprobar que de verdad se montó** (dentro del contenedor):
+
+```bash
+findmnt -T /data
+df -h /data
+```
+
+- ✅ Aparece `/data` como `TARGET` con un tamaño acotado (~500M en Free).
+- ❌ Muestra `/` con 25G → **no hay volumen**, solo una carpeta del contenedor.
+
+El arranque de Strapi también lo avisa en los logs:
+
+```
+[persistencia] DATABASE_FILENAME="/data/data.db" NO está sobre un volumen montado...
+```
+
+Si ves ese mensaje, los datos se perderán en el próximo despliegue.
 
 ### 3.3 Variables de entorno
 

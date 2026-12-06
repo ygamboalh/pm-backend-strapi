@@ -9,6 +9,59 @@ function resolvePublicDir(env) {
   return path.isAbsolute(configured) ? configured : path.join(appRoot, configured);
 }
 
+/**
+ * Comprueba si una ruta está sobre un punto de montaje distinto del sistema de
+ * archivos raíz. En Railway, escribir fuera de un volumen montado significa
+ * perder los datos en cada despliegue: mejor avisar fuerte en los logs.
+ */
+function isOnDedicatedMount(targetPath) {
+  try {
+    const target = fs.statSync(targetPath);
+    const parent = fs.statSync(path.dirname(targetPath));
+
+    // Si el inodo/device cambia respecto al padre, hay un montaje en medio.
+    return target.dev !== parent.dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Avisa (no bloquea) cuando la BD o la media apuntan a rutas que no son
+ * persistentes. Es la causa de "desaparecieron todos los datos" en PaaS.
+ */
+function warnIfEphemeral(env) {
+  if (env('NODE_ENV') !== 'production') return;
+
+  const targets = [
+    ['DATABASE_FILENAME', env('DATABASE_FILENAME', '.tmp/data.db')],
+    ['PUBLIC_DIR', env('PUBLIC_DIR', 'public')],
+  ];
+
+  for (const [name, rawValue] of targets) {
+    const absolute = path.isAbsolute(rawValue)
+      ? rawValue
+      : path.join(appRoot, rawValue);
+
+    const exists = fs.existsSync(absolute)
+      ? absolute
+      : path.dirname(absolute);
+
+    if (!path.isAbsolute(rawValue)) {
+      console.warn(
+        `[persistencia] ${name}="${rawValue}" es una ruta RELATIVA: quedará dentro del contenedor y se perderá en cada despliegue. Usa una ruta absoluta dentro de un volumen montado (ej. /data).`,
+      );
+      continue;
+    }
+
+    if (!isOnDedicatedMount(exists)) {
+      console.warn(
+        `[persistencia] ${name}="${rawValue}" NO está sobre un volumen montado (mismo dispositivo que la raíz). Los datos se perderán al redesplegar. Revisa que el volumen exista y esté montado en esa ruta.`,
+      );
+    }
+  }
+}
+
 module.exports = ({ env }) => {
   const publicDir = resolvePublicDir(env);
 
@@ -22,6 +75,8 @@ module.exports = ({ env }) => {
     // no debe romper la compilación del panel de administración.
     console.warn(`[server] No se pudo crear ${publicDir}/uploads: ${error.message}`);
   }
+
+  warnIfEphemeral(env);
 
   // URL pública con la que Strapi construye enlaces absolutos (media, emails,
   // providers). Railway expone el dominio del servicio en RAILWAY_PUBLIC_DOMAIN.
