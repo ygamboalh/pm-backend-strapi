@@ -129,3 +129,13 @@ dist
 build
 .strapi-updater.json
 .strapi-cloud.json
+
+############################
+# Respaldos locales
+############################
+# Contienen datos personales (emails, hashes de contraseñas) y no deben
+# llegar nunca al repositorio.
+backups/
+*.db
+*.db-wal
+*.db-shm

@@ -30,6 +30,9 @@ module.exports = ({ env }) => {
 
   return {
     host: env('HOST', '0.0.0.0'),
+    // Railway inyecta PORT. Se fija 1337 como respaldo porque es el "target
+    // port" que trae el dominio por defecto: si ambos no coinciden, el edge
+    // devuelve 502. El log de arranque (src/index.js) imprime el valor real.
     port: env.int('PORT', 1337),
     url: publicUrl,
     // Railway está detrás de un proxy TLS: hay que confiar en las cabeceras

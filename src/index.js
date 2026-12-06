@@ -25,6 +25,38 @@ async function grantPermissions(strapi, uid, actions, roleType = 'authenticated'
   }
 }
 
+/**
+ * Deja en los logs exactamente en qué host:puerto escucha el servidor. Es la
+ * causa número uno de un 502 en Railway: el dominio apunta a un puerto donde
+ * la aplicación no está escuchando.
+ */
+function logListeningAddress(strapi) {
+  const server = strapi?.server?.httpServer;
+  if (!server) return;
+
+  const report = () => {
+    const address = server.address();
+    const config = strapi.config.get('server');
+    if (!address || typeof address === 'string') {
+      strapi.log.warn(
+        `[server] No se pudo determinar el puerto de escucha (config port=${config.port}, host=${config.host}).`,
+      );
+      return;
+    }
+    strapi.log.info(
+      `[server] Escuchando en http://${address.address}:${address.port} ` +
+        `(PORT=${process.env.PORT ?? 'no definido'}). ` +
+        'Railway debe enrutar el dominio a este puerto.',
+    );
+  };
+
+  if (server.listening) {
+    report();
+  } else {
+    server.once('listening', report);
+  }
+}
+
 module.exports = {
   /**
    * An asynchronous register function that runs before
@@ -42,6 +74,8 @@ module.exports = {
    * run jobs, or perform some special logic.
    */
   async bootstrap({ strapi }) {
+    logListeningAddress(strapi);
+
     await grantPermissions(strapi, 'api::cash.cash', [
       'find',
       'findOne',

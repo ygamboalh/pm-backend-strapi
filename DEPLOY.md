@@ -111,6 +111,9 @@ En el servicio → **Variables** → **Raw Editor**, pega y sustituye los secret
 NODE_ENV=production
 HOST=0.0.0.0
 
+# Debe coincidir con el "target port" del dominio (1337 por defecto aquí).
+PORT=1337
+
 PUBLIC_DIR=/data
 DATABASE_CLIENT=sqlite
 DATABASE_FILENAME=/data/data.db
@@ -125,7 +128,11 @@ TRANSFER_TOKEN_SALT=CAMBIA_8
 ENCRYPTION_KEY=CAMBIA_9
 ```
 
-- **No definas `PORT`**: Railway lo inyecta y `config/server.js` lo lee.
+- **`PORT` y el target port del dominio deben ser el MISMO número.** Aquí se fija
+  `PORT=1337` y el dominio viene en 1337 por defecto: coinciden. Si prefieres no
+  fijar `PORT`, entonces debes cambiar el target port del dominio al valor que
+  Railway inyecte (mira el log `[server] Escuchando en ...`). Mezclar ambos
+  valores es la causa del 502.
 - **No definas `PUBLIC_URL`**: se deduce de `RAILWAY_PUBLIC_DOMAIN`. Solo hace
   falta si usas dominio propio.
 - **No reutilices** los secretos de tu `.env` local.
@@ -184,26 +191,33 @@ Tienes dos rutas. La directa suele ser más rápida porque la BD local pesa ~3 M
 
 ### Opción A — copiar SQLite y uploads directamente (recomendada)
 
-> Hazlo con el servicio **parado**: si Strapi tiene la BD abierta mientras la
-> reemplazas, el archivo puede quedar inconsistente. El volumen conserva el
-> contenido entre despliegues, así que no pierdes nada al parar.
+`railway volume files` escribe **directamente en el volumen**, no a través del
+contenedor. No hace falta parar el servicio; basta con **reiniciarlo después**
+para que Strapi abra el archivo nuevo (mantiene el descriptor abierto del
+anterior y no vería los datos hasta reiniciar).
 
 ```powershell
 npm i -g @railway/cli
 railway login
 railway link          # elige el proyecto y el servicio del backend
 
-# 1. Deja el servicio parado (botón Pause en Railway, o:)
-railway down
-
-# 2. Sube la base de datos local
+# 1. Sube la base de datos local
 railway volume files upload .\.tmp\data.db /data.db
 
-# 3. Sube las imágenes (1660 archivos, ~225 MB)
+# 2. Sube las imágenes (1660 archivos, ~225 MB)
 railway volume files upload .\public\uploads /uploads
 
-# 4. Vuelve a arrancar (Redeploy desde el dashboard)
+# 3. Reinicia el servicio para que Strapi abra la BD nueva
+railway service restart
+# (equivalente en el dashboard: Deployments → ⋯ → Restart)
 ```
+
+> ⚠️ **`railway down` NO pausa: elimina el deployment** (*"Remove the most
+> recent deployment"*). No borra el volumen ni el servicio, pero deja el
+> contenedor inexistente hasta el siguiente despliegue. Si prefieres detenerlo
+> de verdad antes de subir, usa `railway scale <region>=0` o el menú
+> **⋯ → Remove** del deployment activo, y luego **Deploy** para arrancar.
+
 
 Las rutas del CLI son **relativas a la raíz del volumen**. Como el volumen está
 montado en `/data`, `/data.db` y `/uploads` acaban exactamente donde Strapi los
@@ -211,6 +225,32 @@ busca (`/data/data.db` y `/data/uploads`).
 
 Alternativa interactiva: `railway volume browse /` (permite subir y descargar
 archivos y carpetas con un explorador).
+
+### Qué viaja dentro de la BD (y no hay que configurar aparte)
+
+Al copiar `data.db` se migran **también**:
+
+- Los **85 permisos de API** de `users-permissions` (61 `authenticated`, 8 `client`, 16 `public`) y los 226 permisos de admin.
+- Los **roles** (`Public`, `Authenticated`, `Client`) y la asignación de cada usuario.
+- Los **usuarios clientes** y el **usuario administrador** (con su contraseña).
+- La configuración de plugins (`users-permissions`, i18n, upload).
+- El `default_role`, fijado en **`client`** (el `register` de la tienda ya lo forzaba).
+
+Los **API tokens** viajan como registro, pero su clave deja de validar porque el
+hash depende de `API_TOKEN_SALT`, que en producción es distinto. Si usas alguno
+fuera de Strapi, **regenéralo** en el admin tras la migración.
+
+### Verificación tras la migración
+
+| Comprobación | Esperado |
+|---|---|
+| `/admin` | Dice *"Welcome back"* (el admin ya existe) y entra con tu contraseña local |
+| Content Manager → Products | 1336 registros |
+| `/api/storefront` | 13 categorías, ~70 disponibles, ~73 próximos |
+| Imagen de producto (`/uploads/...`) | 200 |
+| Users & Permissions → Roles | 61 / 8 / 16 permisos |
+| Settings → Users & Permissions → Advanced | Default role = `Client` |
+
 
 ### Opción B — export/import de Strapi
 
@@ -228,8 +268,82 @@ con variables de entorno apuntando a `/data/data.db` del entorno de producción.
 
 ---
 
-## 6. Verificación
+## 5.1. Diagnóstico: "Application failed to respond" (502)
 
+Es el error más común. Railway's edge devuelve **502** y el log del contenedor
+no registra **ningún** request HTTP. Significa que el tráfico nunca llega a
+Strapi: el dominio está apuntando a un puerto donde no hay nada escuchando.
+
+### Cómo confirmarlo en 5 segundos
+
+```powershell
+curl.exe -s -D - -o NUL -H "X-Railway-Debug: 1" https://<tu-dominio>.up.railway.app/_health
+```
+
+Un 502 **instantáneo** (< 1 s) y `x-railway-fallback: true` = el edge no alcanza
+el contenedor. Un arranque en frío, en cambio, tarda 10-60 s.
+
+Y en **Deploy Logs** debe aparecer esta línea (la añade `src/index.js`):
+
+```
+[server] Escuchando en http://0.0.0.0:XXXX (PORT=XXXX).
+```
+
+Si el puerto de ese log **no coincide** con el *target port* del dominio, ese es
+el problema.
+
+### Solución: alinear el puerto
+
+Hay dos caminos. **Elige uno, no ambos.**
+
+### Opción 1 — Fijar `PORT` en 1337 (más rápida, tu dominio ya está en 1337)
+
+En Railway → servicio → **Variables** → añade:
+
+```env
+PORT=1337
+```
+
+Railway usa el valor de `PORT` también para el healthcheck, así que app, dominio
+y healthcheck quedan alineados en 1337. Redeploya y listo.
+
+#### Opción 2 — Dejar que Railway decida y mover el dominio (más idiomática)
+
+1. Deja el servicio **sin** variable `PORT`.
+2. Redeploya y copia el número de la línea `[server] Escuchando en ...`.
+3. Servicio → **Settings → Networking → Public Networking** → editar el dominio
+   → pon **ese** número como target port.
+
+> ⚠️ **Nunca mezcles**: si fijas `PORT=8080` y el dominio apunta a `1337`, vuelve
+> el 502. Los dos valores deben ser idénticos.
+
+### Cómo saber cuál es el puerto real
+
+El log de arranque es la fuente de verdad:
+
+```
+[server] Escuchando en http://0.0.0.0:8080 (PORT=8080).
+```
+
+- Si dice `8080` y el dominio apunta a `1337` → ese es el 502.
+- Si dice `1337` y el dominio apunta a `1337` → el problema es otro (ver tabla).
+
+### Otras comprobaciones
+
+| Síntoma | Causa probable |
+|---|---|
+| 502 instantáneo, sin requests en el log | Target port distinto al `PORT` de la app |
+| 502 tras 10-60 s, y luego 204 | Cold start normal del plan Free |
+| 502 en `/admin` pero 204 en `/_health` | El admin no se reconstruyó tras cambiar `config/server.js` |
+| `Strapi started successfully` y aun así 502 | El proceso salió justo después; revisa **Deploy Logs** completos |
+
+> **Importante:** si cambias `config/server.js`, hay que **reconstruir**. En
+> Railway el build ya lo hace en cada push, pero un cambio solo de variables no
+> requiere rebuild: basta con redeploy.
+
+---
+
+## 6. Verificación
 | Comprobación | Resultado esperado |
 |---|---|
 | `https://<api>.up.railway.app/_health` | `204 No Content` |
@@ -242,9 +356,48 @@ con variables de entorno apuntando a `/data/data.db` del entorno de producción.
 
 Si el login falla con error de CORS:
 
-- Revisa que `FRONTEND_URL` en Railway tenga el dominio **exacto** de Vercel
-  (https, sin `/` final).
-- Tras cambiarlo, Railway redeploya solo; espera a que termine.
+```
+Access to fetch at 'https://<api>.up.railway.app/api/...' from origin
+'https://<front>.vercel.app' has been blocked by CORS policy:
+No 'Access-Control-Allow-Origin' header is present...
+```
+
+Significa que el origen del front **no está en la lista permitida**. El
+`config/middlewares.js` imprime al arrancar la lista efectiva:
+
+```
+[cors] Orígenes permitidos: https://<front>.vercel.app, http://localhost:5173, ...
+```
+
+Si tu dominio no aparece ahí, `FRONTEND_URL` no llegó al contenedor.
+
+**Cómo diagnosticarlo desde fuera, sin adivinar:**
+
+```powershell
+curl.exe -s -D - -o NUL -H "Origin: https://tu-front.vercel.app" `
+  https://tu-api.up.railway.app/api/storefront | Select-String "access-control"
+```
+
+- Devuelve `access-control-allow-origin` → CORS correcto.
+- **No** devuelve nada → ese origen está bloqueado.
+
+**Solución:**
+
+1. Railway → Variables → `FRONTEND_URL` = tu dominio exacto de Vercel.
+2. Vale con o sin `https://` y con o sin `/` final: el middleware lo normaliza.
+3. Para cubrir también las previews de Vercel, usa un comodín:
+
+   ```env
+   FRONTEND_URL=https://tu-front.vercel.app,https://*.vercel.app
+   ```
+
+   El comodín **no** es un `*` abierto: solo casa con subdominios de
+   `vercel.app` (`vercel.app.evil.com` y `notvercel.app` se rechazan).
+4. Guarda y espera el redeploy automático.
+
+> Tras cambiar variables de entorno, Railway **reinicia** el servicio. Si el
+> log `[cors] Orígenes permitidos:` sigue sin mostrar tu dominio, la variable no
+> se guardó en el servicio correcto.
 
 Si el panel `/admin` no carga:
 
@@ -266,6 +419,9 @@ Si el panel `/admin` no carga:
   ```powershell
   railway volume files download /data.db .\backups\data-$(Get-Date -f yyyyMMdd).db
   ```
+
+  La carpeta `backups/` está en `.gitignore` porque estas copias contienen datos
+  personales (emails, hashes de contraseñas) y no deben acabar en el repositorio.
 
 - **Cambios de esquema**: se despliegan con el código (no se editan en
   producción). Cualquier cambio de content-type va por git → push → deploy.
