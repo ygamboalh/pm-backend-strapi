@@ -13,6 +13,15 @@ module.exports = {
     },
     {
       method: 'POST',
+      path: '/orders/cart',
+      handler: 'order.createCart',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'POST',
       path: '/orders/reserve',
       handler: 'order.reserve',
       config: {

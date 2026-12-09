@@ -77,18 +77,16 @@ function mapProduct(product, status, usdPrice) {
     imageLarge: mediaLargeUrl(product.productImage?.[0]),
     videoUrl: product.videoUrl || null,
     status,
+    discountPercent: product.isInDiscount
+      ? Number(product.discountAplicable) || 0
+      : 0,
+    inDiscount: Boolean(product.isInDiscount),
+    reserved: hasActiveReservation(product),
   };
 }
 
-function mapEncargar(item, usdPrice) {
+function mapEncargar(item) {
   const image = item.productImage;
-  const usd = Number(usdPrice) || 0;
-  const finalPrice = Number(item.finalPrice) || 0;
-  const zelleRate = usd - 20;
-  const priceZelle =
-    zelleRate > 0 && finalPrice > 0
-      ? Math.ceil(finalPrice / zelleRate)
-      : null;
 
   return {
     id: item.documentId,
@@ -101,9 +99,6 @@ function mapEncargar(item, usdPrice) {
     image: mediaUrl(image),
     imageThumb: mediaThumbUrl(image),
     imageLarge: mediaLargeUrl(image),
-    shopPrice: Number(item.shopPrice) || 0,
-    finalPrice,
-    priceZelle,
     weight: Number(item.weight) || 0,
     sentBy: item.sentBy || '',
     deliveredTime: Number(item.deliveredTime) || 0,
@@ -162,8 +157,7 @@ module.exports = {
       .filter(
         (product) =>
           ['Recibido', 'Disponible'].includes(product.deliveredStatus) &&
-          isInStock(product) &&
-          !hasActiveReservation(product),
+          isInStock(product),
       )
       .map((product) => mapProduct(product, 'available', configuration.usdPrice));
 
@@ -208,7 +202,7 @@ module.exports = {
       coming,
       encargar: (encargars || [])
         .filter((item) => item.isActive !== false)
-        .map((item) => mapEncargar(item, configuration.usdPrice)),
+        .map((item) => mapEncargar(item)),
     };
   },
 };

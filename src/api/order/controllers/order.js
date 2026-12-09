@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const USER_UID = 'plugin::users-permissions.user';
 const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
-const RESERVATION_HOURS = 24;
+const RESERVATION_HOURS = 12;
 const ORDER_STATUSES = ['Pendiente', 'Confirmada', 'Cancelada', 'Entregada'];
 
 function normalizeText(value) {
@@ -55,7 +55,50 @@ function computeStorePrice(product, configuration) {
   return rounded > 0 ? rounded : suggested;
 }
 
-function mapOrder(order) {  return {
+function normalizeItems(value) {
+  if (Array.isArray(value)) return value;
+
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
+}
+
+function mapOrder(order) {
+  const items = normalizeItems(order.items).map((item) => ({
+    productDocumentId: item.productDocumentId || '',
+    unitIds: Array.isArray(item.unitIds) ? item.unitIds : [],
+    productName: item.productName || 'Producto',
+    productCategory: item.productCategory || '',
+    image: item.image || null,
+    quantity: Number(item.quantity) || 1,
+    basePrice: Number(item.basePrice) || 0,
+    referencePrice:
+      Number(item.referencePrice) || Number(item.basePrice) || 0,
+    localDiscount: Number(item.localDiscount) || 0,
+    price: Number(item.price) || 0,
+    discountPercent: Number(item.discountPercent) || 0,
+    discountAmount: Number(item.discountAmount) || 0,
+    clientDiscount: Number(item.clientDiscount) || 0,
+    lineTotal:
+      item.lineTotal === null || item.lineTotal === undefined
+        ? (Number(item.price) || 0) * (Number(item.quantity) || 1)
+        : Number(item.lineTotal) || 0,
+    agotado: Boolean(item.agotado),
+    stockStatus: item.agotado ? 'Agotado' : '',
+  }));
+
+  const deliveryTax = Number(order.deliveryTax) || 0;
+  const productPrice = Number(order.productPrice) || 0;
+  const discountAmount = Number(order.discountAmount) || 0;
+
+  return {
     id: order.documentId,
     code: order.orderCode,
     status: order.status,
@@ -65,15 +108,22 @@ function mapOrder(order) {  return {
     productDocumentId: order.productDocumentId,
     productName: order.productName || 'Producto',
     productCategory: order.productCategory || '',
-    productPrice: Number(order.productPrice) || 0,
+    productPrice,
     basePrice: Number(order.basePrice) || 0,
     discountPercent: Number(order.discountPercent) || 0,
-    discountAmount: Number(order.discountAmount) || 0,
+    discountAmount,
     discountLabel: order.discountLabel || '',
     pointsEarned: Number(order.pointsEarned) || 0,
     image: mediaUrl(firstMedia(order.productImage)),
     note: order.note || '',
     deliveryAddress: order.deliveryAddress || '',
+    deliveryTax,
+    deliveryZone: order.deliveryZone || '',
+    total:
+      order.total === null || order.total === undefined
+        ? Math.max(0, productPrice)
+        : Number(order.total) || 0,
+    items,
     reservationExpiresAt: order.reservationExpiresAt || null,
     confirmedAt: order.confirmedAt || null,
     deliveredAt: order.deliveredAt || null,
@@ -117,6 +167,17 @@ function hasActiveReservation(product) {
   return Number.isFinite(reservedUntil) && reservedUntil > Date.now();
 }
 
+function isSellable(product) {
+  if (!product) return false;
+
+  const vendor = normalizeText(product.takenByVendor);
+  return (
+    ['Recibido', 'Disponible'].includes(product.deliveredStatus) &&
+    (!vendor || vendor === 'En stock' || vendor === 'No asignado') &&
+    !hasActiveReservation(product)
+  );
+}
+
 async function expireStaleOrders() {
   const now = new Date().toISOString();
   const expired = await strapi.db.query(ORDER_UID).findMany({
@@ -128,7 +189,7 @@ async function expireStaleOrders() {
   });
 
   for (const order of expired || []) {
-    await releaseProductReservation(order);
+    await releaseReservation(order.orderCode);
     await strapi.db.query(ORDER_UID).update({
       where: { documentId: order.documentId },
       data: { status: 'Cancelada', cancelledAt: now },
@@ -137,6 +198,8 @@ async function expireStaleOrders() {
 }
 
 async function releaseReservation(orderCode) {
+  if (!orderCode) return;
+
   await strapi.db.query(PRODUCT_UID).updateMany({
     where: { reservedForOrder: orderCode },
     data: { reservedUntil: null, reservedForOrder: null },
@@ -144,13 +207,8 @@ async function releaseReservation(orderCode) {
 }
 
 async function releaseProductReservation(order) {
-  await strapi.db.query(PRODUCT_UID).updateMany({
-    where: {
-      documentId: order.productDocumentId,
-      reservedForOrder: order.orderCode,
-    },
-    data: { reservedUntil: null, reservedForOrder: null },
-  });
+  // Un pedido puede apartar varias unidades; se liberan todas por su código.
+  await releaseReservation(order?.orderCode);
 }
 
 async function registerDeliveredSale(order) {
@@ -193,6 +251,93 @@ async function registerDeliveredSale(order) {
         movementDate: now,
       },
     });
+  }
+}
+
+async function registerDeliveredItems(order, items) {
+  const now = new Date().toISOString();
+  const cashQuery = strapi.db.query('api::cash.cash');
+
+  const prepared = items
+    .filter((item) => !item.agotado)
+    .map((item) => {
+      const quantity = Number(item.quantity) || 1;
+      const unitPrice = Number(item.price) || 0;
+      return { item, quantity, unitPrice, gross: unitPrice * quantity };
+    });
+  const grossTotal = prepared.reduce((sum, line) => sum + line.gross, 0);
+  const netTotal = Number(order.productPrice) || grossTotal;
+  const ratio =
+    grossTotal > 0 ? Math.max(0, Math.min(1, netTotal / grossTotal)) : 1;
+  let allocated = 0;
+
+  for (let index = 0; index < prepared.length; index += 1) {
+    const { item, unitPrice, gross } = prepared[index];
+    const isLast = index === prepared.length - 1;
+    // El descuento de cliente se reparte entre las líneas para que la caja
+    // registre exactamente lo que pagó el cliente.
+    const lineCash = isLast
+      ? Math.max(0, netTotal - allocated)
+      : Math.round(gross * ratio);
+    allocated += lineCash;
+    const soldUnitPrice = Math.round(unitPrice * ratio);
+
+    const unitIds =
+      Array.isArray(item.unitIds) && item.unitIds.length > 0
+        ? item.unitIds
+        : item.productDocumentId
+          ? [item.productDocumentId]
+          : [];
+
+    if (unitIds.length > 0) {
+      const products = await strapi.db.query(PRODUCT_UID).findMany({
+        where: { documentId: { $in: unitIds } },
+      });
+      const productById = new Map(
+        (products || []).map((product) => [product.documentId, product]),
+      );
+
+      for (const unitId of unitIds) {
+        const product = productById.get(unitId);
+        if (!product) continue;
+
+        const totalCost = Number(product.totalCost) || 0;
+
+        await strapi.db.query(PRODUCT_UID).updateMany({
+          where: { documentId: unitId },
+          data: {
+            deliveredStatus: 'Vendido',
+            soldDate: now,
+            soldPrice: soldUnitPrice,
+            soldToClient: order.clientPhoneNumber,
+            gainReal: soldUnitPrice - totalCost,
+            reservedUntil: null,
+            reservedForOrder: null,
+          },
+        });
+      }
+    }
+
+    if (lineCash > 0 && item.productCategory !== 'Conjunto') {
+      const previous = await cashQuery.findMany({
+        orderBy: { movementDate: 'desc' },
+        limit: 1,
+      });
+      const previousBalance = Number(previous?.[0]?.resto) || 0;
+
+      await cashQuery.create({
+        data: {
+          gasto: 0,
+          ganancia: lineCash,
+          resto: previousBalance + lineCash,
+          motivoGasto: '',
+          motivoGanancia: `Venta-${item.productCategory || 'Producto'}-${
+            item.productName || ''
+          }`,
+          movementDate: now,
+        },
+      });
+    }
   }
 }
 
@@ -304,6 +449,260 @@ async function findOrder(documentId) {
 }
 
 module.exports = {
+  async createCart(ctx) {
+    const user = await getAuthUser(ctx);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const deliveryAddress = normalizeText(body.deliveryAddress);
+    const phone =
+      normalizeText(body.phone) || normalizeText(user.clientPhoneNumber);
+
+    const requestedItems = Array.isArray(body.items) ? body.items : [];
+    const items = requestedItems
+      .map((item) => ({
+        unitIds: Array.isArray(item?.unitIds)
+          ? [...new Set(item.unitIds.map(normalizeText).filter(Boolean))]
+          : [],
+        quantity: Math.max(1, Math.floor(Number(item?.quantity) || 0)),
+      }))
+      .filter((item) => item.unitIds.length > 0 && item.quantity > 0);
+
+    if (items.length === 0) {
+      ctx.throw(400, 'Agrega al menos un producto al carrito');
+    }
+
+    if (deliveryAddress.length < 5) {
+      ctx.throw(400, 'Escribe tu dirección de entrega');
+    }
+
+    if (!phone) {
+      ctx.throw(400, 'Añade tu teléfono en el perfil antes de comprar');
+    }
+
+    await releaseExpiredReservations();
+    await expireStaleOrders();
+
+    const configurations = await strapi
+      .documents('api::configuration.configuration')
+      .findMany({
+        status: 'published',
+        sort: ['configCreatedAt:desc'],
+        limit: 1,
+      });
+    const configuration = configurations?.[0] ?? null;
+
+    const allIds = [...new Set(items.flatMap((item) => item.unitIds))];
+    const products = await strapi.db.query(PRODUCT_UID).findMany({
+      where: {
+        documentId: { $in: allIds },
+        publishedAt: { $notNull: true },
+      },
+      populate: ['productImage'],
+    });
+    const productById = new Map(
+      (products || []).map((product) => [product.documentId, product]),
+    );
+
+    const lines = [];
+
+    for (const item of items) {
+      const available = item.unitIds
+        .map((unitId) => productById.get(unitId))
+        .filter(isSellable);
+      const reference = available[0] || productById.get(item.unitIds[0]);
+      const name = reference?.productDescription || 'Producto';
+
+      if (available.length < item.quantity) {
+        ctx.throw(409, `Solo quedan ${available.length} unidades de "${name}"`);
+      }
+
+      const selected = available.slice(0, item.quantity);
+      const product = selected[0];
+      const basePrice = computeStorePrice(product, configuration);
+
+      if (basePrice <= 0) {
+        ctx.throw(400, `"${name}" todavía no tiene un precio de venta`);
+      }
+
+      const rawPercent = product.isInDiscount
+        ? Number(product.discountAplicable) || 0
+        : 0;
+      const discountPercent = Math.min(100, Math.max(0, rawPercent));
+      const discountAmount = Math.round(
+        (basePrice * discountPercent) / 100,
+      );
+      const price = Math.max(0, basePrice - discountAmount);
+      const rawReference = Number(product.outPrice) || 0;
+      const hasReference = rawReference > basePrice && basePrice > 0;
+      const referencePrice = hasReference ? rawReference : basePrice;
+      const localDiscount = hasReference
+        ? (rawReference - basePrice) * item.quantity
+        : 0;
+      const image = firstMedia(product.productImage);
+
+      lines.push({
+        productDocumentId: product.documentId,
+        unitIds: selected.map((unit) => unit.documentId),
+        productName: name,
+        productCategory: product.category || '',
+        image: mediaUrl(image),
+        imageId: image?.id || null,
+        quantity: item.quantity,
+        basePrice,
+        referencePrice,
+        localDiscount,
+        price,
+        discountPercent,
+        discountAmount,
+      });
+    }
+
+    const baseTotal = lines.reduce(
+      (sum, line) => sum + line.referencePrice * line.quantity,
+      0,
+    );
+    const subtotal = lines.reduce(
+      (sum, line) => sum + line.price * line.quantity,
+      0,
+    );
+    const productDiscountTotal = lines.reduce(
+      (sum, line) =>
+        sum + (line.basePrice - line.price) * line.quantity,
+      0,
+    );
+    const localDiscountTotal = lines.reduce(
+      (sum, line) => sum + line.localDiscount,
+      0,
+    );
+
+    const activeDiscounts = await strapi.db.query(ORDER_UID).count({
+      where: {
+        clientDocumentId: user.documentId || String(user.id),
+        status: { $in: ['Pendiente', 'Confirmada'] },
+        discountPercent: { $gt: 0 },
+      },
+    });
+    const clientDiscount = resolveClientDiscount(user);
+    const clientPercent =
+      clientDiscount.percent > 0 && !activeDiscounts
+        ? clientDiscount.percent
+        : 0;
+    const clientDiscountAmount = Math.round(
+      (subtotal * clientPercent) / 100,
+    );
+    const productPrice = Math.max(0, subtotal - clientDiscountAmount);
+
+    const zoneFields = {
+      local: 'localDeliveryTax',
+      localFar: 'localFarDeliveryTax',
+      far: 'farDeliveryTax',
+    };
+    const deliveryZone = zoneFields[body.deliveryZone]
+      ? body.deliveryZone
+      : 'local';
+    const deliveryTax = Math.max(
+      0,
+      Number(configuration?.[zoneFields[deliveryZone]]) || 0,
+    );
+    const total = productPrice + deliveryTax;
+
+    const orderCode = buildOrderCode();
+    const reservationExpiresAt = new Date(
+      Date.now() + RESERVATION_HOURS * 60 * 60 * 1000,
+    ).toISOString();
+    const selectedIds = lines.flatMap((line) => line.unitIds);
+
+    const reservation = await strapi.db.query(PRODUCT_UID).updateMany({
+      where: {
+        documentId: { $in: selectedIds },
+        deliveredStatus: { $in: ['Recibido', 'Disponible'] },
+        reservedUntil: { $null: true },
+      },
+      data: {
+        reservedUntil: reservationExpiresAt,
+        reservedForOrder: orderCode,
+      },
+    });
+    const reservedCount =
+      typeof reservation === 'number'
+        ? reservation
+        : Number(reservation?.count) || 0;
+
+    if (reservedCount < selectedIds.length) {
+      await releaseReservation(orderCode);
+      ctx.throw(
+        409,
+        'Algunas unidades acaban de ser reservadas por otro cliente',
+      );
+    }
+
+    const first = lines[0];
+    const summaryName =
+      lines.length === 1
+        ? `${first.productName}${first.quantity > 1 ? ` x${first.quantity}` : ''}`
+        : `${lines.length} productos`;
+    let allocatedClientDiscount = 0;
+    const jsonItems = lines.map((line, index) => {
+      const { imageId, ...rest } = line;
+      const lineGross = line.price * line.quantity;
+      const isLast = index === lines.length - 1;
+      const clientDiscount =
+        clientDiscountAmount <= 0
+          ? 0
+          : isLast
+            ? Math.max(0, clientDiscountAmount - allocatedClientDiscount)
+            : Math.round(
+                clientDiscountAmount *
+                  (subtotal > 0 ? lineGross / subtotal : 0),
+              );
+      allocatedClientDiscount += clientDiscount;
+
+      return {
+        ...rest,
+        clientDiscount,
+        lineTotal: Math.max(0, lineGross - clientDiscount),
+      };
+    });
+
+    try {
+      const created = await strapi.db.query(ORDER_UID).create({
+        data: {
+          orderCode,
+          status: 'Pendiente',
+          clientDocumentId: user.documentId || String(user.id),
+          clientName: user.clientName || user.username || 'Cliente',
+          clientPhoneNumber: phone,
+          productDocumentId: first.productDocumentId,
+          productName: summaryName,
+          productCategory: first.productCategory,
+          productPrice,
+          basePrice: baseTotal,
+          discountPercent: clientPercent,
+          discountAmount:
+            localDiscountTotal + productDiscountTotal + clientDiscountAmount,
+          discountLabel: clientPercent > 0 ? clientDiscount.label : null,
+          ...(first.imageId ? { productImage: first.imageId } : {}),
+          note: normalizeText(body.note).slice(0, 500) || null,
+          deliveryAddress,
+          deliveryTax,
+          deliveryZone,
+          total,
+          items: jsonItems,
+          reservationExpiresAt,
+        },
+      });
+
+      const order = await strapi.db.query(ORDER_UID).findOne({
+        where: { documentId: created.documentId },
+        populate: ['productImage'],
+      });
+
+      ctx.body = { data: mapOrder(order) };
+    } catch (error) {
+      await releaseReservation(orderCode);
+      throw error;
+    }
+  },
+
   async create(ctx) {
     const user = await getAuthUser(ctx);
     const body = ctx.request.body?.data ?? ctx.request.body ?? {};
@@ -360,6 +759,21 @@ module.exports = {
       ctx.throw(400, 'El producto todavía no tiene un precio de venta');
     }
 
+    const productPercent = product.isInDiscount
+      ? Math.min(100, Math.max(0, Number(product.discountAplicable) || 0))
+      : 0;
+    const productDiscountAmount = Math.round(
+      (basePrice * productPercent) / 100,
+    );
+    const priceAfterProductDiscount = Math.max(
+      0,
+      basePrice - productDiscountAmount,
+    );
+    const rawReference = Number(product.outPrice) || 0;
+    const hasReference = rawReference > basePrice && basePrice > 0;
+    const orderBasePrice = hasReference ? rawReference : basePrice;
+    const localDiscountAmount = hasReference ? rawReference - basePrice : 0;
+
     const activeDiscounts = await strapi.db.query(ORDER_UID).count({
       where: {
         clientDocumentId: user.documentId || String(user.id),
@@ -373,9 +787,17 @@ module.exports = {
         ? clientDiscount.percent
         : 0;
     const discountLabel =
-      discountPercent > 0 ? clientDiscount.label : null;
-    const discountAmount = Math.round((basePrice * discountPercent) / 100);
-    const price = Math.max(0, basePrice - discountAmount);
+      discountPercent > 0
+        ? clientDiscount.label
+        : productPercent > 0
+          ? `Descuento producto ${productPercent}%`
+          : localDiscountAmount > 0
+            ? 'Ahorro vs. precio local'
+            : null;
+    const clientDiscountAmount = Math.round(
+      (priceAfterProductDiscount * discountPercent) / 100,
+    );
+    const price = Math.max(0, priceAfterProductDiscount - clientDiscountAmount);
 
     const orderCode = buildOrderCode();
     const reservationExpiresAt = new Date(
@@ -417,9 +839,10 @@ module.exports = {
           productName: product.productDescription || 'Producto',
           productCategory: product.category || '',
           productPrice: price,
-          basePrice,
+          basePrice: orderBasePrice,
           discountPercent,
-          discountAmount,
+          discountAmount:
+            localDiscountAmount + productDiscountAmount + clientDiscountAmount,
           discountLabel,
           ...(image?.id ? { productImage: image.id } : {}),
           note: normalizeText(body.note).slice(0, 500) || null,
@@ -635,7 +1058,14 @@ module.exports = {
     }
 
     if (status === 'Entregada') {
-      await registerDeliveredSale(order);
+      const items = normalizeItems(order.items);
+
+      if (items.length > 0) {
+        await registerDeliveredItems(order, items);
+      } else {
+        await registerDeliveredSale(order);
+      }
+
       const pointsEarned = await applyLoyaltyOnDelivery(order);
       await strapi.db.query(ORDER_UID).update({
         where: { documentId },

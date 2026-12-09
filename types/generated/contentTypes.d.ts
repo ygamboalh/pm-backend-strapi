@@ -843,9 +843,12 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
       Schema.Attribute.Private;
     deliveredAt: Schema.Attribute.DateTime;
     deliveryAddress: Schema.Attribute.Text & Schema.Attribute.Required;
+    deliveryTax: Schema.Attribute.Integer;
+    deliveryZone: Schema.Attribute.String;
     discountAmount: Schema.Attribute.Integer;
     discountLabel: Schema.Attribute.String;
     discountPercent: Schema.Attribute.Decimal;
+    items: Schema.Attribute.JSON;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::order.order'> &
       Schema.Attribute.Private;
@@ -862,6 +865,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     publishedAt: Schema.Attribute.DateTime;
     reservationExpiresAt: Schema.Attribute.DateTime;
     status: Schema.Attribute.String & Schema.Attribute.Required;
+    total: Schema.Attribute.Integer;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

@@ -3,6 +3,7 @@
 const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
 const COST_FIELDS = ['usdPrice', 'poundPrice', 'shopPrice', 'weight'];
+const { handleLocalSale } = require('../../../order/services/local-sale');
 
 function pickValue(data, current, key) {
   return key in data ? data[key] : current?.[key];
@@ -69,6 +70,14 @@ module.exports = {
     });
 
     if (!product) return;
+
+    // Venta local de un producto reservado: se ajusta el pedido antes de
+    // seguir con el flujo normal de productos recibidos.
+    if (product.deliveredStatus === 'Vendido' && product.reservedForOrder) {
+      await handleLocalSale(strapi, product.documentId);
+      return;
+    }
+
     if (!['Recibido', 'Disponible'].includes(product.deliveredStatus)) return;
     if (!product.reservedForOrder) return;
 

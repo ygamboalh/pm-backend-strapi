@@ -87,6 +87,18 @@
     },
     "reservationExpiresAt": {
       "type": "datetime"
+    },
+    "items": {
+      "type": "json"
+    },
+    "deliveryTax": {
+      "type": "integer"
+    },
+    "deliveryZone": {
+      "type": "string"
+    },
+    "total": {
+      "type": "integer"
     }
   }
 }

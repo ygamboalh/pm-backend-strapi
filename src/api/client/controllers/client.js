@@ -3,11 +3,28 @@
 const crypto = require('crypto');
 
 const USER_UID = 'plugin::users-permissions.user';
+const ORDER_UID = 'api::order.order';
+const PRODUCT_UID = 'api::product.product';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function normalizeText(value) {
   return String(value ?? '').trim();
+}
+
+function normalizeOrderItems(value) {
+  if (Array.isArray(value)) return value;
+
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
 }
 
 function phoneDigits(value) {
@@ -148,6 +165,12 @@ function summarizeOrders(orders = []) {
       productName: order.productName || 'Producto',
       productCategory: order.productCategory || '',
       productPrice: Number(order.productPrice) || 0,
+      total:
+        order.total === null || order.total === undefined
+          ? Number(order.productPrice) || 0
+          : Number(order.total) || 0,
+      deliveryTax: Number(order.deliveryTax) || 0,
+      items: Array.isArray(order.items) ? order.items : [],
       basePrice: Number(order.basePrice) || 0,
       discountPercent: Number(order.discountPercent) || 0,
       discountLabel: order.discountLabel || '',
@@ -189,6 +212,79 @@ function summarizeEncargos(encargos = []) {
           : null,
       image: mediaUrl(firstMedia(encargo.productImage)),
     })),
+  };
+}
+
+function recalculateOrderAfterItemCancel(order, remainingItems) {
+  const baseTotal = remainingItems.reduce((sum, item) => {
+    const reference =
+      Number(item.referencePrice) || Number(item.basePrice) || 0;
+    return sum + reference * (Number(item.quantity) || 1);
+  }, 0);
+  const subtotal = remainingItems.reduce(
+    (sum, item) =>
+      sum + (Number(item.price) || 0) * (Number(item.quantity) || 1),
+    0,
+  );
+  const productDiscountTotal = remainingItems.reduce(
+    (sum, item) =>
+      sum +
+      ((Number(item.basePrice) || 0) - (Number(item.price) || 0)) *
+        (Number(item.quantity) || 1),
+    0,
+  );
+  const localDiscountTotal = remainingItems.reduce(
+    (sum, item) => sum + (Number(item.localDiscount) || 0),
+    0,
+  );
+  const clientPercent = Number(order.discountPercent) || 0;
+  const clientDiscountAmount = Math.round(
+    (subtotal * clientPercent) / 100,
+  );
+  let allocated = 0;
+
+  const items = remainingItems.map((item, index) => {
+    const quantity = Number(item.quantity) || 1;
+    const lineGross = (Number(item.price) || 0) * quantity;
+    const isLast = index === remainingItems.length - 1;
+    const clientDiscount =
+      clientDiscountAmount <= 0
+        ? 0
+        : isLast
+          ? Math.max(0, clientDiscountAmount - allocated)
+          : Math.round(
+              clientDiscountAmount *
+                (subtotal > 0 ? lineGross / subtotal : 0),
+            );
+    allocated += clientDiscount;
+
+    return {
+      ...item,
+      clientDiscount,
+      lineTotal: Math.max(0, lineGross - clientDiscount),
+    };
+  });
+
+  const productPrice = Math.max(0, subtotal - clientDiscountAmount);
+  const deliveryTax = Math.max(0, Number(order.deliveryTax) || 0);
+  const first = items[0];
+  const summaryName =
+    items.length === 1
+      ? `${first.productName || 'Producto'}${
+          (Number(first.quantity) || 1) > 1 ? ` x${first.quantity}` : ''
+        }`
+      : `${items.length} productos`;
+
+  return {
+    items,
+    baseTotal,
+    productPrice,
+    discountAmount:
+      localDiscountTotal + productDiscountTotal + clientDiscountAmount,
+    total: productPrice + deliveryTax,
+    productDocumentId: first.productDocumentId || '',
+    productName: summaryName,
+    productCategory: first.productCategory || '',
   };
 }
 
@@ -398,6 +494,165 @@ module.exports = {
     };
   },
 
+  async cancelOrderItem(ctx) {
+    const authUser = ctx.state.user;
+
+    if (!authUser) {
+      ctx.throw(401, 'Inicia sesión para cancelar tus productos');
+    }
+
+    const user = await strapi.db.query(USER_UID).findOne({
+      where: { id: authUser.id },
+    });
+
+    if (!user) {
+      ctx.throw(404, 'No se encontró tu cuenta');
+    }
+
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const documentId = normalizeText(body.documentId);
+    const itemIndex = Number(body.itemIndex);
+
+    if (!documentId) {
+      ctx.throw(400, 'Selecciona el pedido');
+    }
+
+    if (!Number.isInteger(itemIndex) || itemIndex < 0) {
+      ctx.throw(400, 'Selecciona el producto que quieres cancelar');
+    }
+
+    const userKey = user.documentId || String(user.id);
+    const initial = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+    });
+
+    if (!initial) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    if (String(initial.clientDocumentId) !== String(userKey)) {
+      ctx.throw(403, 'No puedes cancelar este pedido');
+    }
+
+    if (initial.status !== 'Pendiente') {
+      ctx.throw(400, 'Este pedido ya no se puede modificar');
+    }
+
+    const initialItems = normalizeOrderItems(initial.items);
+    const target = initialItems[itemIndex];
+
+    if (!target) {
+      ctx.throw(404, 'No se encontró ese producto en el pedido');
+    }
+
+    await strapi.db.transaction(async () => {
+      // Se vuelve a leer dentro de la transacción para no cancelar sobre un
+      // pedido que el administrador acaba de confirmar o entregar.
+      const order = await strapi.db.query(ORDER_UID).findOne({
+        where: { documentId },
+      });
+
+      if (!order) {
+        ctx.throw(404, 'No se encontró el pedido');
+      }
+
+      if (String(order.clientDocumentId) !== String(userKey)) {
+        ctx.throw(403, 'No puedes cancelar este pedido');
+      }
+
+      if (order.status !== 'Pendiente') {
+        ctx.throw(409, 'El pedido cambió de estado. Actualiza la página.');
+      }
+
+      const items = normalizeOrderItems(order.items);
+      const item = items[itemIndex];
+
+      if (!item) {
+        ctx.throw(404, 'No se encontró ese producto en el pedido');
+      }
+
+      if (item.agotado) {
+        ctx.throw(400, 'Ese producto está agotado y no se puede cancelar');
+      }
+
+      if (
+        target.productDocumentId &&
+        item.productDocumentId !== target.productDocumentId
+      ) {
+        ctx.throw(
+          409,
+          'El pedido cambió. Actualiza la página e inténtalo de nuevo.',
+        );
+      }
+
+      const unitIds =
+        Array.isArray(item.unitIds) && item.unitIds.length > 0
+          ? item.unitIds
+          : item.productDocumentId
+            ? [item.productDocumentId]
+            : [];
+
+      // Solo se liberan las unidades de ESTA línea y solo si siguen
+      // reservadas con el código de este pedido. Nunca se toca el resto.
+      if (unitIds.length > 0) {
+        await strapi.db.query(PRODUCT_UID).updateMany({
+          where: {
+            documentId: { $in: unitIds },
+            reservedForOrder: order.orderCode,
+          },
+          data: {
+            reservedUntil: null,
+            reservedForOrder: null,
+          },
+        });
+      }
+
+      const remainingItems = items.filter(
+        (_, index) => index !== itemIndex,
+      );
+
+      if (remainingItems.length === 0) {
+        await strapi.db.query(ORDER_UID).update({
+          where: { documentId },
+          data: {
+            status: 'Cancelada por el usuario',
+            cancelledAt: new Date().toISOString(),
+          },
+        });
+        return;
+      }
+
+      const recalculated = recalculateOrderAfterItemCancel(
+        order,
+        remainingItems,
+      );
+      const firstProduct = recalculated.productDocumentId
+        ? await strapi.db.query(PRODUCT_UID).findOne({
+            where: { documentId: recalculated.productDocumentId },
+            populate: ['productImage'],
+          })
+        : null;
+      const image = firstMedia(firstProduct?.productImage);
+
+      await strapi.db.query(ORDER_UID).update({
+        where: { documentId },
+        data: {
+          items: recalculated.items,
+          basePrice: recalculated.baseTotal,
+          productPrice: recalculated.productPrice,
+          discountAmount: recalculated.discountAmount,
+          total: recalculated.total,
+          productDocumentId: recalculated.productDocumentId,
+          productName: recalculated.productName,
+          productCategory: recalculated.productCategory,
+          ...(image?.id ? { productImage: image.id } : {}),
+        },
+      });
+    });
+
+    ctx.body = { data: { ok: true, type: 'order' } };
+  },
+
   async cancelRequest(ctx) {
     const authUser = ctx.state.user;
 
@@ -441,10 +696,7 @@ module.exports = {
       }
 
       await strapi.db.query('api::product.product').updateMany({
-        where: {
-          documentId: order.productDocumentId,
-          reservedForOrder: order.orderCode,
-        },
+        where: { reservedForOrder: order.orderCode },
         data: { reservedUntil: null, reservedForOrder: null },
       });
 

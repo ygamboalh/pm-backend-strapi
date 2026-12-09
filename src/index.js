@@ -1,5 +1,7 @@
 'use strict';
 
+const { handleLocalSale } = require('./api/order/services/local-sale');
+
 async function grantPermissions(strapi, uid, actions, roleType = 'authenticated') {
   try {
     const role = await strapi
@@ -57,6 +59,32 @@ function logListeningAddress(strapi) {
   }
 }
 
+async function repairSoldReservations(strapi) {
+  try {
+    const products = await strapi.db.query('api::product.product').findMany({
+      where: { deliveredStatus: 'Vendido' },
+      limit: 2000,
+    });
+    const pending = (products || []).filter(
+      (product) => product.publishedAt && product.reservedForOrder,
+    );
+
+    for (const product of pending) {
+      await handleLocalSale(strapi, product.documentId);
+    }
+
+    if (pending.length) {
+      strapi.log.info(
+        `Reparados ${pending.length} productos vendidos con reserva pendiente.`,
+      );
+    }
+  } catch (error) {
+    strapi.log.error(
+      `No se pudieron reparar las ventas reservadas: ${error.message}`,
+    );
+  }
+}
+
 module.exports = {
   /**
    * An asynchronous register function that runs before
@@ -75,6 +103,7 @@ module.exports = {
    */
   async bootstrap({ strapi }) {
     logListeningAddress(strapi);
+    await repairSoldReservations(strapi);
 
     await grantPermissions(strapi, 'api::cash.cash', [
       'find',
@@ -118,11 +147,34 @@ module.exports = {
       ['cancelRequest'],
       'authenticated',
     );
-    await grantPermissions(strapi, 'api::order.order', ['create', 'mine'], 'client');
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['cancelRequest'],
+      'client',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['cancelOrderItem'],
+      'client',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['cancelOrderItem'],
+      'authenticated',
+    );
     await grantPermissions(
       strapi,
       'api::order.order',
-      ['find', 'updateStatus', 'create', 'mine', 'reserve'],
+      ['create', 'createCart', 'mine'],
+      'client',
+    );
+    await grantPermissions(
+      strapi,
+      'api::order.order',
+      ['find', 'updateStatus', 'create', 'createCart', 'mine', 'reserve'],
       'authenticated',
     );
     await grantPermissions(
