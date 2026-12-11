@@ -349,6 +349,12 @@ module.exports = {
     const data = await resolveShareData(ctx, ctx.params.code);
 
     ctx.set('Content-Type', 'text/html; charset=utf-8');
+    // Strapi aplica una CSP global que bloquea scripts inline. Esta página
+    // solo usa un script propio para redirigir, así que se permite aquí.
+    ctx.set(
+      'Content-Security-Policy',
+      "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
     ctx.set(
       'Cache-Control',
       'public, max-age=0, s-maxage=300, stale-while-revalidate=86400',
