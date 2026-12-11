@@ -55,6 +55,42 @@ function computeStorePrice(product, configuration) {
   return rounded > 0 ? rounded : suggested;
 }
 
+/**
+ * La rebaja del producto se calcula sobre el precio más alto (precio local)
+ * y reemplaza cualquier otro descuento en esa línea.
+ */
+function computeProductPricing(product, configuration) {
+  const appPrice = computeStorePrice(product, configuration);
+  const rawPercent = Number(product.discountAplicable) || 0;
+  const discountPercent = product.isInDiscount
+    ? Math.min(100, Math.max(0, rawPercent))
+    : 0;
+  const rawReference = Number(product.outPrice) || 0;
+  const hasReference = rawReference > appPrice && appPrice > 0;
+  const referencePrice = hasReference ? rawReference : appPrice;
+  const hasDiscount = discountPercent > 0;
+  const basePrice = hasDiscount ? referencePrice : appPrice;
+  const price = hasDiscount
+    ? Math.max(0, Math.round((basePrice * (100 - discountPercent)) / 100))
+    : appPrice;
+  const productDiscountAmount = hasDiscount
+    ? Math.max(0, basePrice - price)
+    : 0;
+  const localDiscount =
+    !hasDiscount && hasReference ? rawReference - appPrice : 0;
+
+  return {
+    appPrice,
+    basePrice,
+    referencePrice,
+    discountPercent,
+    price,
+    productDiscountAmount,
+    localDiscount,
+    hasDiscount,
+  };
+}
+
 function normalizeItems(value) {
   if (Array.isArray(value)) return value;
 
@@ -517,26 +553,12 @@ module.exports = {
 
       const selected = available.slice(0, item.quantity);
       const product = selected[0];
-      const basePrice = computeStorePrice(product, configuration);
+      const pricing = computeProductPricing(product, configuration);
 
-      if (basePrice <= 0) {
+      if (pricing.price <= 0) {
         ctx.throw(400, `"${name}" todavía no tiene un precio de venta`);
       }
 
-      const rawPercent = product.isInDiscount
-        ? Number(product.discountAplicable) || 0
-        : 0;
-      const discountPercent = Math.min(100, Math.max(0, rawPercent));
-      const discountAmount = Math.round(
-        (basePrice * discountPercent) / 100,
-      );
-      const price = Math.max(0, basePrice - discountAmount);
-      const rawReference = Number(product.outPrice) || 0;
-      const hasReference = rawReference > basePrice && basePrice > 0;
-      const referencePrice = hasReference ? rawReference : basePrice;
-      const localDiscount = hasReference
-        ? (rawReference - basePrice) * item.quantity
-        : 0;
       const image = firstMedia(product.productImage);
 
       lines.push({
@@ -547,12 +569,13 @@ module.exports = {
         image: mediaUrl(image),
         imageId: image?.id || null,
         quantity: item.quantity,
-        basePrice,
-        referencePrice,
-        localDiscount,
-        price,
-        discountPercent,
-        discountAmount,
+        basePrice: pricing.basePrice,
+        referencePrice: pricing.referencePrice,
+        localDiscount: pricing.localDiscount * item.quantity,
+        price: pricing.price,
+        discountPercent: pricing.discountPercent,
+        discountAmount: pricing.productDiscountAmount,
+        hasDiscount: pricing.hasDiscount,
       });
     }
 
@@ -586,8 +609,13 @@ module.exports = {
       clientDiscount.percent > 0 && !activeDiscounts
         ? clientDiscount.percent
         : 0;
+    const eligibleSubtotal = lines.reduce(
+      (sum, line) =>
+        line.hasDiscount ? sum : sum + line.price * line.quantity,
+      0,
+    );
     const clientDiscountAmount = Math.round(
-      (subtotal * clientPercent) / 100,
+      (eligibleSubtotal * clientPercent) / 100,
     );
     const productPrice = Math.max(0, subtotal - clientDiscountAmount);
 
@@ -641,20 +669,26 @@ module.exports = {
         ? `${first.productName}${first.quantity > 1 ? ` x${first.quantity}` : ''}`
         : `${lines.length} productos`;
     let allocatedClientDiscount = 0;
+    const eligibleLineIndexes = lines
+      .map((line, index) => (line.hasDiscount ? -1 : index))
+      .filter((index) => index >= 0);
+    const lastEligibleLineIndex =
+      eligibleLineIndexes[eligibleLineIndexes.length - 1];
     const jsonItems = lines.map((line, index) => {
       const { imageId, ...rest } = line;
       const lineGross = line.price * line.quantity;
-      const isLast = index === lines.length - 1;
-      const clientDiscount =
-        clientDiscountAmount <= 0
-          ? 0
-          : isLast
+      let clientDiscount = 0;
+
+      if (clientDiscountAmount > 0 && !line.hasDiscount) {
+        clientDiscount =
+          index === lastEligibleLineIndex
             ? Math.max(0, clientDiscountAmount - allocatedClientDiscount)
             : Math.round(
                 clientDiscountAmount *
-                  (subtotal > 0 ? lineGross / subtotal : 0),
+                  (eligibleSubtotal > 0 ? lineGross / eligibleSubtotal : 0),
               );
-      allocatedClientDiscount += clientDiscount;
+        allocatedClientDiscount += clientDiscount;
+      }
 
       return {
         ...rest,
@@ -662,6 +696,15 @@ module.exports = {
         lineTotal: Math.max(0, lineGross - clientDiscount),
       };
     });
+
+    const discountLabel =
+      clientPercent > 0
+        ? clientDiscount.label
+        : productDiscountTotal > 0
+          ? 'Rebajas aplicadas'
+          : localDiscountTotal > 0
+            ? 'Ahorro vs. precio local'
+            : null;
 
     try {
       const created = await strapi.db.query(ORDER_UID).create({
@@ -679,7 +722,7 @@ module.exports = {
           discountPercent: clientPercent,
           discountAmount:
             localDiscountTotal + productDiscountTotal + clientDiscountAmount,
-          discountLabel: clientPercent > 0 ? clientDiscount.label : null,
+          discountLabel,
           ...(first.imageId ? { productImage: first.imageId } : {}),
           note: normalizeText(body.note).slice(0, 500) || null,
           deliveryAddress,
@@ -753,26 +796,11 @@ module.exports = {
         limit: 1,
       });
     const configuration = configurations?.[0] ?? null;
-    const basePrice = computeStorePrice(product, configuration);
+    const pricing = computeProductPricing(product, configuration);
 
-    if (basePrice <= 0) {
+    if (pricing.price <= 0) {
       ctx.throw(400, 'El producto todavía no tiene un precio de venta');
     }
-
-    const productPercent = product.isInDiscount
-      ? Math.min(100, Math.max(0, Number(product.discountAplicable) || 0))
-      : 0;
-    const productDiscountAmount = Math.round(
-      (basePrice * productPercent) / 100,
-    );
-    const priceAfterProductDiscount = Math.max(
-      0,
-      basePrice - productDiscountAmount,
-    );
-    const rawReference = Number(product.outPrice) || 0;
-    const hasReference = rawReference > basePrice && basePrice > 0;
-    const orderBasePrice = hasReference ? rawReference : basePrice;
-    const localDiscountAmount = hasReference ? rawReference - basePrice : 0;
 
     const activeDiscounts = await strapi.db.query(ORDER_UID).count({
       where: {
@@ -782,22 +810,24 @@ module.exports = {
       },
     });
     const clientDiscount = resolveClientDiscount(user);
-    const discountPercent =
-      clientDiscount.percent > 0 && !activeDiscounts
+    const clientPercent =
+      !pricing.hasDiscount &&
+      clientDiscount.percent > 0 &&
+      !activeDiscounts
         ? clientDiscount.percent
         : 0;
+    const clientDiscountAmount = Math.round(
+      (pricing.price * clientPercent) / 100,
+    );
+    const price = Math.max(0, pricing.price - clientDiscountAmount);
     const discountLabel =
-      discountPercent > 0
+      clientPercent > 0
         ? clientDiscount.label
-        : productPercent > 0
-          ? `Descuento producto ${productPercent}%`
-          : localDiscountAmount > 0
+        : pricing.hasDiscount
+          ? `Rebaja producto ${pricing.discountPercent}%`
+          : pricing.localDiscount > 0
             ? 'Ahorro vs. precio local'
             : null;
-    const clientDiscountAmount = Math.round(
-      (priceAfterProductDiscount * discountPercent) / 100,
-    );
-    const price = Math.max(0, priceAfterProductDiscount - clientDiscountAmount);
 
     const orderCode = buildOrderCode();
     const reservationExpiresAt = new Date(
@@ -839,10 +869,10 @@ module.exports = {
           productName: product.productDescription || 'Producto',
           productCategory: product.category || '',
           productPrice: price,
-          basePrice: orderBasePrice,
-          discountPercent,
+          basePrice: pricing.referencePrice,
+          discountPercent: clientPercent,
           discountAmount:
-            localDiscountAmount + productDiscountAmount + clientDiscountAmount,
+            pricing.productDiscountAmount + pricing.localDiscount + clientDiscountAmount,
           discountLabel,
           ...(image?.id ? { productImage: image.id } : {}),
           note: normalizeText(body.note).slice(0, 500) || null,

@@ -63,6 +63,14 @@ function mapProduct(product, status, usdPrice) {
   const priceZelle =
     zelleRate > 0 && price > 0 ? Math.ceil(price / zelleRate) : null;
 
+  const rawDiscount = Number(product.discountAplicable) || 0;
+  const discountPercent =
+    status === 'available' &&
+    Boolean(product.isInDiscount) &&
+    rawDiscount > 0
+      ? Math.min(100, Math.max(0, rawDiscount))
+      : 0;
+
   return {
     id: product.documentId,
     publicCode: product.publicCode || null,
@@ -78,10 +86,8 @@ function mapProduct(product, status, usdPrice) {
     imageLarge: mediaLargeUrl(product.productImage?.[0]),
     videoUrl: product.videoUrl || null,
     status,
-    discountPercent: product.isInDiscount
-      ? Number(product.discountAplicable) || 0
-      : 0,
-    inDiscount: Boolean(product.isInDiscount),
+    discountPercent,
+    inDiscount: discountPercent > 0,
     reserved: hasActiveReservation(product),
   };
 }
