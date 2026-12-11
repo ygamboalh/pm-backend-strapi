@@ -24,5 +24,14 @@ module.exports = {
         policies: [],
       },
     },
+    {
+      method: 'GET',
+      path: '/storefront/page/:code',
+      handler: 'storefront.page',
+      config: {
+        auth: false,
+        policies: [],
+      },
+    },
   ],
 };

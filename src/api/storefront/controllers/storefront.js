@@ -175,82 +175,186 @@ async function findShareableProduct(strapi, product) {
   );
 }
 
+const STORE_PUBLIC_URL = (
+  process.env.STORE_PUBLIC_URL || 'https://pm-niquero.vercel.app'
+).replace(/\/+$/, '');
+
+const FALLBACK_OG_IMAGE =
+  'https://pm-backend-strapi-production.up.railway.app/uploads/og_image_4585d28e96.png';
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderSharePage(data, rawCode) {
+  const available = Boolean(data?.available);
+  const title = data?.title || 'Producto no disponible';
+  const description =
+    data?.description ||
+    'Este producto ya no está disponible. Mira el catálogo actualizado en Primera Mano.';
+  const image = data?.image || FALLBACK_OG_IMAGE;
+  const shareUrl = `${STORE_PUBLIC_URL}/p/${encodeURIComponent(rawCode)}`;
+  const target = data?.storePath
+    ? `${STORE_PUBLIC_URL}${data.storePath}`
+    : `${STORE_PUBLIC_URL}/tienda-online`;
+
+  const safeTitle = escapeHtml(title);
+  const safeDescription = escapeHtml(description);
+  const safeImage = escapeHtml(image);
+  const safeShareUrl = escapeHtml(shareUrl);
+  const safeTarget = escapeHtml(target);
+
+  return `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeTitle} · Primera Mano Niquero</title>
+    <meta name="description" content="${safeDescription}" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Primera Mano Niquero" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDescription}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:secure_url" content="${safeImage}" />
+    <meta property="og:url" content="${safeShareUrl}" />
+    <meta property="og:locale" content="es_ES" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDescription}" />
+    <meta name="twitter:image" content="${safeImage}" />
+
+    ${
+      available
+        ? `<script>window.location.replace(${JSON.stringify(target)});</script>`
+        : '<meta name="robots" content="noindex" />'
+    }
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f6f4ef; color: #1f2937; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+      main { width: 100%; max-width: 420px; overflow: hidden; border-radius: 24px; background: #fff; border: 1px solid #e5e1d8; box-shadow: 0 20px 40px -30px rgba(15, 23, 42, .45); }
+      .image { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #efece4; display: block; }
+      .content { padding: 20px; }
+      .eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a8271; }
+      h1 { margin: 6px 0 0; font-size: 20px; line-height: 1.3; }
+      p { margin: 8px 0 0; font-size: 14px; color: #5b6472; }
+      a.button { display: flex; align-items: center; justify-content: center; height: 44px; margin-top: 18px; border-radius: 12px; background: #1d4ed8; color: #fff; font-size: 14px; font-weight: 600; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="image" src="${safeImage}" alt="${safeTitle}" />
+      <div class="content">
+        <p class="eyebrow">Primera Mano Niquero</p>
+        <h1>${safeTitle}</h1>
+        <p>${safeDescription}</p>
+        <a class="button" href="${safeTarget}">
+          ${available ? 'Abrir en la tienda' : 'Ver otros productos'}
+        </a>
+      </div>
+    </main>
+  </body>
+</html>`;
+}
+
+async function resolveShareData(ctx, rawCode) {
+  const code = String(rawCode || '')
+    .trim()
+    .toLowerCase();
+
+  if (!/^[a-z0-9]{6,16}$/.test(code)) return null;
+
+  const [product] = await strapi
+    .documents('api::product.product')
+    .findMany({
+      status: 'published',
+      filters: { publicCode: code },
+      populate: ['productImage'],
+      limit: 1,
+    });
+
+  if (product) {
+    const shareable = await findShareableProduct(strapi, product);
+    const target = shareable || product;
+    const status = shareable ? productShareStatus(shareable) : 'unavailable';
+
+    return {
+      type: 'product',
+      status,
+      available: Boolean(shareable),
+      title: target.productDescription || 'Producto',
+      category: target.category || 'Otros',
+      description: productShareDescription(target, status),
+      image: absoluteMediaUrl(ctx, target.productImage?.[0]),
+      storePath: `/tienda-online/producto/${target.documentId}`,
+    };
+  }
+
+  const [encargo] = await strapi
+    .documents('api::encargar.encargar')
+    .findMany({
+      status: 'published',
+      filters: { publicCode: code },
+      populate: ['productImage'],
+      limit: 1,
+    });
+
+  if (encargo) {
+    const available = encargo.isActive !== false;
+    const category = encargo.category || 'Por encargo';
+
+    return {
+      type: 'encargo',
+      status: available ? 'available' : 'unavailable',
+      available,
+      title: encargo.productName || 'Producto por encargo',
+      category,
+      description: available
+        ? `${category} · Producto por encargo`
+        : `${category} · No disponible`,
+      image: absoluteMediaUrl(ctx, encargo.productImage),
+      storePath: `/tienda-online?tab=encargar&item=${encodeURIComponent(
+        code,
+      )}`,
+    };
+  }
+
+  return null;
+}
+
 module.exports = {
   async share(ctx) {
-    const code = String(ctx.params.code || '')
-      .trim()
-      .toLowerCase();
+    const data = await resolveShareData(ctx, ctx.params.code);
 
-    if (!/^[a-z0-9]{6,16}$/.test(code)) {
-      return ctx.notFound('Enlace no válido');
-    }
-
-    const [product] = await strapi
-      .documents('api::product.product')
-      .findMany({
-        status: 'published',
-        filters: { publicCode: code },
-        populate: ['productImage'],
-        limit: 1,
-      });
-
-    if (product) {
-      const shareable = await findShareableProduct(strapi, product);
-      const target = shareable || product;
-      const status = shareable ? productShareStatus(shareable) : 'unavailable';
-
+    if (!data) {
+      ctx.status = 404;
       ctx.body = {
-        data: {
-          type: 'product',
-          status,
-          available: Boolean(shareable),
-          title: target.productDescription || 'Producto',
-          category: target.category || 'Otros',
-          description: productShareDescription(target, status),
-          image: absoluteMediaUrl(ctx, target.productImage?.[0]),
-          storePath: `/tienda-online/producto/${target.documentId}`,
-        },
+        data: null,
+        error: { message: 'Producto no disponible' },
       };
       return;
     }
 
-    const [encargo] = await strapi
-      .documents('api::encargar.encargar')
-      .findMany({
-        status: 'published',
-        filters: { publicCode: code },
-        populate: ['productImage'],
-        limit: 1,
-      });
+    ctx.body = { data };
+  },
 
-    if (encargo) {
-      const available = encargo.isActive !== false;
-      const category = encargo.category || 'Por encargo';
+  async page(ctx) {
+    const data = await resolveShareData(ctx, ctx.params.code);
 
-      ctx.body = {
-        data: {
-          type: 'encargo',
-          status: available ? 'available' : 'unavailable',
-          available,
-          title: encargo.productName || 'Producto por encargo',
-          category,
-          description: available
-            ? `${category} · Producto por encargo`
-            : `${category} · No disponible`,
-          image: absoluteMediaUrl(ctx, encargo.productImage),
-          storePath: `/tienda-online?tab=encargar&item=${encodeURIComponent(
-            code,
-          )}`,
-        },
-      };
-      return;
-    }
-
-    ctx.status = 404;
-    ctx.body = {
-      data: null,
-      error: { message: 'Producto no disponible' },
-    };
+    ctx.set('Content-Type', 'text/html; charset=utf-8');
+    ctx.set(
+      'Cache-Control',
+      'public, max-age=0, s-maxage=300, stale-while-revalidate=86400',
+    );
+    ctx.status = 200;
+    ctx.body = renderSharePage(data, ctx.params.code);
   },
 
   async index(ctx) {
