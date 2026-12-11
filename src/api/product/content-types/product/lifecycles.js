@@ -4,6 +4,7 @@ const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
 const COST_FIELDS = ['usdPrice', 'poundPrice', 'shopPrice', 'weight'];
 const { handleLocalSale } = require('../../../order/services/local-sale');
+const { generateUniquePublicCode } = require('../../../../utils/public-code');
 
 function pickValue(data, current, key) {
   return key in data ? data[key] : current?.[key];
@@ -55,6 +56,14 @@ async function recalculateCosts(event) {
  * confirmarlo desde la vista de Pedidos.
  */
 module.exports = {
+  async beforeCreate(event) {
+    const data = event?.params?.data ?? {};
+
+    if (!data.publicCode) {
+      data.publicCode = await generateUniquePublicCode(strapi, PRODUCT_UID);
+    }
+  },
+
   async beforeUpdate(event) {
     await recalculateCosts(event);
   },

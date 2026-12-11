@@ -15,5 +15,14 @@ module.exports = {
         policies: [],
       },
     },
+    {
+      method: 'GET',
+      path: '/storefront/share/:code',
+      handler: 'storefront.share',
+      config: {
+        auth: false,
+        policies: [],
+      },
+    },
   ],
 };

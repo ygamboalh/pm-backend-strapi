@@ -11,6 +11,9 @@
   },
   "pluginOptions": {},
   "attributes": {
+    "publicCode": {
+      "type": "string"
+    },
     "encargarId": {
       "type": "integer",
       "required": true,

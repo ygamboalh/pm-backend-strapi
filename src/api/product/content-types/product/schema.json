@@ -11,6 +11,9 @@
   },
   "pluginOptions": {},
   "attributes": {
+    "publicCode": {
+      "type": "string"
+    },
     "productCreatedAt": {
       "type": "datetime",
       "required": true

@@ -1,6 +1,7 @@
 'use strict';
 
 const { handleLocalSale } = require('./api/order/services/local-sale');
+const { generateUniquePublicCode } = require('./utils/public-code');
 
 async function grantPermissions(strapi, uid, actions, roleType = 'authenticated') {
   try {
@@ -59,6 +60,55 @@ function logListeningAddress(strapi) {
   }
 }
 
+async function backfillPublicCodes(strapi) {
+  const targets = [
+    ['api::product.product', 'productos'],
+    ['api::encargar.encargar', 'encargos'],
+  ];
+
+  for (const [uid, label] of targets) {
+    try {
+      const missing = await strapi.db.query(uid).findMany({
+        where: {
+          $or: [{ publicCode: { $null: true } }, { publicCode: '' }],
+        },
+        select: ['id', 'documentId'],
+        limit: 5000,
+      });
+
+      const documents = new Map();
+
+      for (const row of missing) {
+        const key = row.documentId || `row-${row.id}`;
+        if (!documents.has(key)) documents.set(key, []);
+        documents.get(key).push(row.id);
+      }
+
+      for (const rowIds of documents.values()) {
+        const publicCode = await generateUniquePublicCode(strapi, uid);
+
+        await Promise.all(
+          rowIds.map((id) =>
+            strapi.db
+              .query(uid)
+              .update({ where: { id }, data: { publicCode } }),
+          ),
+        );
+      }
+
+      if (missing.length) {
+        strapi.log.info(
+          `Asignados ${missing.length} códigos públicos a ${label}.`,
+        );
+      }
+    } catch (error) {
+      strapi.log.error(
+        `No se pudieron asignar códigos públicos a ${label}: ${error.message}`,
+      );
+    }
+  }
+}
+
 async function repairSoldReservations(strapi) {
   try {
     const products = await strapi.db.query('api::product.product').findMany({
@@ -103,6 +153,7 @@ module.exports = {
    */
   async bootstrap({ strapi }) {
     logListeningAddress(strapi);
+    await backfillPublicCodes(strapi);
     await repairSoldReservations(strapi);
 
     await grantPermissions(strapi, 'api::cash.cash', [

@@ -729,6 +729,7 @@ export interface ApiEncargarEncargar extends Struct.CollectionTypeSchema {
       Schema.Attribute.Required;
     productLink: Schema.Attribute.String & Schema.Attribute.Required;
     productName: Schema.Attribute.String;
+    publicCode: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
     sentBy: Schema.Attribute.String & Schema.Attribute.Required;
     shopName: Schema.Attribute.String & Schema.Attribute.Required;
@@ -954,6 +955,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     productImage: Schema.Attribute.Media<'images' | 'files' | 'videos', true> &
       Schema.Attribute.Required;
     productLink: Schema.Attribute.Text;
+    publicCode: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
     reservedForOrder: Schema.Attribute.String;
     reservedUntil: Schema.Attribute.DateTime;

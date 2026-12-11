@@ -65,6 +65,7 @@ function mapProduct(product, status, usdPrice) {
 
   return {
     id: product.documentId,
+    publicCode: product.publicCode || null,
     description: product.productDescription || 'Producto',
     longDescription: product.longDescription || null,
     category: product.category || 'Otros',
@@ -90,6 +91,7 @@ function mapEncargar(item) {
 
   return {
     id: item.documentId,
+    publicCode: item.publicCode || null,
     encargarId: item.encargarId,
     name: item.productName || 'Producto por encargo',
     description: item.productDescription || '',
@@ -106,7 +108,151 @@ function mapEncargar(item) {
   };
 }
 
+function productShareStatus(product) {
+  if (!product) return 'unavailable';
+
+  if (
+    isInStock(product) &&
+    ['Recibido', 'Disponible'].includes(product.deliveredStatus)
+  ) {
+    return 'available';
+  }
+
+  if (
+    ['Comprado', 'Enviado'].includes(product.deliveredStatus) &&
+    !hasActiveReservation(product)
+  ) {
+    return 'coming';
+  }
+
+  return 'unavailable';
+}
+
+function absoluteMediaUrl(ctx, media) {
+  const path = mediaLargeUrl(media) || mediaUrl(media);
+  if (!path) return null;
+  if (/^https?:\/\//i.test(path)) return path;
+
+  const base = strapi.config.get('server.url') || ctx.request.origin;
+
+  return `${String(base).replace(/\/+$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+function productShareDescription(product, status) {
+  const category = product.category || 'Otros';
+  const label =
+    status === 'available'
+      ? 'Disponible ahora'
+      : status === 'coming'
+        ? 'Próximamente'
+        : 'No disponible';
+
+  return `${category} · ${label}`;
+}
+
+async function findShareableProduct(strapi, product) {
+  if (productShareStatus(product) !== 'unavailable') return product;
+
+  // La unidad compartida pudo venderse mientras otras idénticas siguen
+  // disponibles. En ese caso se enlaza a la primera que aún se pueda mostrar.
+  const siblings = await strapi.documents('api::product.product').findMany({
+    status: 'published',
+    filters: {
+      category: product.category || 'Otros',
+      productDescription: product.productDescription || 'Producto',
+    },
+    populate: ['productImage'],
+    sort: ['productCreatedAt:desc'],
+    limit: 200,
+  });
+
+  return (
+    (siblings || []).find(
+      (item) =>
+        item.documentId !== product.documentId &&
+        productShareStatus(item) !== 'unavailable',
+    ) || null
+  );
+}
+
 module.exports = {
+  async share(ctx) {
+    const code = String(ctx.params.code || '')
+      .trim()
+      .toLowerCase();
+
+    if (!/^[a-z0-9]{6,16}$/.test(code)) {
+      return ctx.notFound('Enlace no válido');
+    }
+
+    const [product] = await strapi
+      .documents('api::product.product')
+      .findMany({
+        status: 'published',
+        filters: { publicCode: code },
+        populate: ['productImage'],
+        limit: 1,
+      });
+
+    if (product) {
+      const shareable = await findShareableProduct(strapi, product);
+      const target = shareable || product;
+      const status = shareable ? productShareStatus(shareable) : 'unavailable';
+
+      ctx.body = {
+        data: {
+          type: 'product',
+          status,
+          available: Boolean(shareable),
+          title: target.productDescription || 'Producto',
+          category: target.category || 'Otros',
+          description: productShareDescription(target, status),
+          image: absoluteMediaUrl(ctx, target.productImage?.[0]),
+          storePath: `/tienda-online/producto/${target.documentId}`,
+        },
+      };
+      return;
+    }
+
+    const [encargo] = await strapi
+      .documents('api::encargar.encargar')
+      .findMany({
+        status: 'published',
+        filters: { publicCode: code },
+        populate: ['productImage'],
+        limit: 1,
+      });
+
+    if (encargo) {
+      const available = encargo.isActive !== false;
+      const category = encargo.category || 'Por encargo';
+
+      ctx.body = {
+        data: {
+          type: 'encargo',
+          status: available ? 'available' : 'unavailable',
+          available,
+          title: encargo.productName || 'Producto por encargo',
+          category,
+          description: available
+            ? `${category} · Producto por encargo`
+            : `${category} · No disponible`,
+          image: absoluteMediaUrl(ctx, encargo.productImage),
+          storePath: `/tienda-online?tab=encargar&item=${encodeURIComponent(
+            code,
+          )}`,
+        },
+      };
+      return;
+    }
+
+    ctx.status = 404;
+    ctx.body = {
+      data: null,
+      error: { message: 'Producto no disponible' },
+    };
+  },
+
   async index(ctx) {
     const [configurations, products, types, encargars] = await Promise.all([
       strapi.documents('api::configuration.configuration').findMany({
