@@ -48,8 +48,11 @@ function computeStorePrice(product, configuration) {
   const gainPercent = Number(product.gainPercent) || 0;
 
   const cost = Math.round(shopPrice * usd * 1.12 + weight * poundPrice * usd);
+  // gainPercent es el margen sobre el precio de venta: precio = coste / (1 - margen).
   const suggested =
-    cost > 0 ? Math.round(cost * (1 + gainPercent / 100)) : 0;
+    cost > 0 && gainPercent < 100
+      ? Math.round(cost / (1 - gainPercent / 100))
+      : 0;
   const rounded = Math.round(suggested / 1000) * 1000;
 
   return rounded > 0 ? rounded : suggested;

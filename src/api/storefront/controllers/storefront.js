@@ -52,8 +52,11 @@ function mapProduct(product, status, usdPrice) {
   const sellPrice = Number(product.sellPrice) || 0;
 
   const cost = Math.round(shopPrice * usd * 1.12 + weight * poundPrice * usd);
+  // gainPercent es el margen sobre el precio de venta: precio = coste / (1 - margen).
   const suggested =
-    cost > 0 ? Math.round(cost * (1 + gainPercent / 100)) : 0;
+    cost > 0 && gainPercent < 100
+      ? Math.round(cost / (1 - gainPercent / 100))
+      : 0;
   const rounded = Math.round(suggested / 1000) * 1000;
   // La tienda muestra el precio de venta definido en el producto; solo si no
   // existe se calcula con el USD actual.
