@@ -5,7 +5,10 @@ const PRODUCT_UID = 'api::product.product';
 const COST_FIELDS = ['usdPrice', 'poundPrice', 'shopPrice', 'weight'];
 const { handleLocalSale } = require('../../../order/services/local-sale');
 const { generateUniquePublicCode } = require('../../../../utils/public-code');
-const { notifyDiscount } = require('../../../../utils/notifications');
+const {
+  notifyDiscount,
+  resolveLifecycleRows,
+} = require('../../../../utils/notifications');
 
 function isProductAvailable(product) {
   const status = String(product?.deliveredStatus || '').trim();
@@ -37,36 +40,19 @@ async function notifyDiscountIfNeeded(event) {
   if (!relevant) return;
 
   const where = event?.params?.where ?? {};
-  let rows = [];
+  const { documentId, published, current } = await resolveLifecycleRows(
+    PRODUCT_UID,
+    where,
+  );
 
-  if (where.documentId) {
-    rows = await strapi.db.query(PRODUCT_UID).findMany({
-      where: { documentId: where.documentId },
-      limit: 5,
-    });
-  } else if (where.id) {
-    rows = await strapi.db.query(PRODUCT_UID).findMany({
-      where: { id: where.id },
-      limit: 5,
-    });
-  }
-
-  if (!rows || rows.length === 0) return;
-  if (!rows.some((row) => row.publishedAt)) return;
-
-  const current =
-    rows.find((row) => String(row.id) === String(where.id)) ||
-    rows.find((row) => row.publishedAt) ||
-    rows[0];
-
-  if (!current) return;
+  if (!documentId || !published || !current) return;
 
   const oldPercent = discountPercentOf(current);
   const next = { ...current, ...data };
   const newPercent = discountPercentOf(next);
 
   if (newPercent > 0 && newPercent !== oldPercent) {
-    await notifyDiscount({ ...next, documentId: current.documentId }, newPercent);
+    await notifyDiscount({ ...next, documentId }, newPercent);
   }
 }
 

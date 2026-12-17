@@ -1,6 +1,9 @@
 'use strict';
 
-const { notifyEncargoStatus } = require('../../../../utils/notifications');
+const {
+  notifyEncargoStatus,
+  resolveLifecycleRows,
+} = require('../../../../utils/notifications');
 
 const ENCARGO_UID = 'api::encargo.encargo';
 
@@ -11,31 +14,16 @@ async function notifyStatusChange(event) {
   if (!nextStatus) return;
 
   const where = event?.params?.where ?? {};
-  let rows = [];
+  const { documentId, published, current } = await resolveLifecycleRows(
+    ENCARGO_UID,
+    where,
+  );
 
-  if (where.documentId) {
-    rows = await strapi.db.query(ENCARGO_UID).findMany({
-      where: { documentId: where.documentId },
-      limit: 5,
-    });
-  } else if (where.id) {
-    rows = await strapi.db.query(ENCARGO_UID).findMany({
-      where: { id: where.id },
-      limit: 5,
-    });
-  }
-
-  if (!rows || rows.length === 0) return;
-
-  const current =
-    rows.find((row) => String(row.id) === String(where.id)) ||
-    rows.find((row) => row.publishedAt) ||
-    rows[0];
-
-  if (!current || current.deliveredStatus === nextStatus) return;
+  if (!documentId || !published || !current) return;
+  if (current.deliveredStatus === nextStatus) return;
 
   await notifyEncargoStatus(
-    { ...current, deliveredStatus: nextStatus },
+    { ...current, documentId, deliveredStatus: nextStatus },
     nextStatus,
   );
 }

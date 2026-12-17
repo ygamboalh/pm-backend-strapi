@@ -228,8 +228,61 @@ async function notifyDiscount(product, percent) {
   }
 }
 
+/**
+ * Resuelve las filas (borrador y publicada) relacionadas con el `where` de un
+ * lifecycle de Strapi. En v5 el `where.id` suele ser el id numérico de una de
+ * las filas; hay que obtener su documentId para consultar todas las versiones.
+ */
+async function resolveLifecycleRows(uid, where = {}) {
+  let documentId =
+    typeof where?.documentId === 'string' ? where.documentId : null;
+  let targetRow = null;
+
+  if (where?.id !== undefined && where?.id !== null) {
+    const rawId = String(where.id).trim();
+    const numericId = Number(rawId);
+
+    if (Number.isInteger(numericId) && String(numericId) === rawId && numericId > 0) {
+      targetRow = await strapi.db.query(uid).findOne({
+        where: { id: numericId },
+      });
+      if (targetRow?.documentId) {
+        documentId = documentId || targetRow.documentId;
+      }
+    } else if (!documentId) {
+      documentId = rawId;
+    }
+  }
+
+  if (!documentId) {
+    return {
+      documentId: null,
+      rows: [],
+      current: null,
+      published: null,
+    };
+  }
+
+  const rows =
+    (await strapi.db.query(uid).findMany({
+      where: { documentId },
+      limit: 5,
+    })) || [];
+
+  const current =
+    targetRow ||
+    rows.find((row) => String(row.id) === String(where?.id)) ||
+    rows.find((row) => row.publishedAt) ||
+    rows[0] ||
+    null;
+  const published = rows.find((row) => row.publishedAt) || null;
+
+  return { documentId, rows, current, published };
+}
+
 module.exports = {
   phonesMatch,
+  resolveLifecycleRows,
   notifyRecipients,
   notifyAdmins,
   notifyAllClients,
