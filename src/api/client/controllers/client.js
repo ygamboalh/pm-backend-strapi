@@ -373,6 +373,7 @@ module.exports = {
   },
 
   async me(ctx) {
+    ctx.set('Cache-Control', 'no-store');
     const authUser = ctx.state.user;
 
     if (!authUser) {
@@ -418,6 +419,7 @@ module.exports = {
   },
 
   async history(ctx) {
+    ctx.set('Cache-Control', 'no-store');
     const authUser = ctx.state.user;
 
     if (!authUser) {
@@ -440,11 +442,12 @@ module.exports = {
     }
 
     const [encargos, products] = await Promise.all([
+      // Se traen las filas (borrador y publicada) para quedarnos con el estado
+      // más reciente de cada encargo, igual que se ve en la parte administrativa.
       strapi.db.query('api::encargo.encargo').findMany({
-        where: { publishedAt: { $notNull: true } },
         populate: ['productImage'],
-        orderBy: { encargoCreatedAt: 'desc' },
-        limit: 1000,
+        orderBy: { updatedAt: 'desc' },
+        limit: 5000,
       }),
       strapi.db.query('api::product.product').findMany({
         where: {
@@ -457,7 +460,48 @@ module.exports = {
       }),
     ]);
 
-    const clientEncargos = (encargos || [])
+    const publishedByDocument = new Map();
+    const latestByDocument = new Map();
+
+    for (const item of encargos || []) {
+      const updatedAt = new Date(item.updatedAt || 0).getTime() || 0;
+
+      if (item.publishedAt) {
+        const published = publishedByDocument.get(item.documentId);
+        const publishedTime = published
+          ? new Date(published.updatedAt || 0).getTime() || 0
+          : -1;
+        if (!published || updatedAt >= publishedTime) {
+          publishedByDocument.set(item.documentId, item);
+        }
+      }
+
+      const latest = latestByDocument.get(item.documentId);
+      const latestTime = latest
+        ? new Date(latest.updatedAt || 0).getTime() || 0
+        : -1;
+      if (!latest || updatedAt >= latestTime) {
+        latestByDocument.set(item.documentId, item);
+      }
+    }
+
+    const visibleEncargos = [...publishedByDocument.keys()]
+      .map((documentId) => {
+        const latest = latestByDocument.get(documentId);
+        const published = publishedByDocument.get(documentId);
+        return {
+          ...latest,
+          deliveredStatus:
+            latest?.deliveredStatus || published?.deliveredStatus || '',
+        };
+      })
+      .sort((left, right) => {
+        const leftTime = new Date(left.encargoCreatedAt || 0).getTime() || 0;
+        const rightTime = new Date(right.encargoCreatedAt || 0).getTime() || 0;
+        return rightTime - leftTime;
+      });
+
+    const clientEncargos = visibleEncargos
       .filter((item) => phonesMatch(item.ownerPhoneNumber, phone))
       .map((item) => ({
         id: item.documentId,
