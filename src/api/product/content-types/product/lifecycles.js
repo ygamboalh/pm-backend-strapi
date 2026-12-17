@@ -5,6 +5,70 @@ const PRODUCT_UID = 'api::product.product';
 const COST_FIELDS = ['usdPrice', 'poundPrice', 'shopPrice', 'weight'];
 const { handleLocalSale } = require('../../../order/services/local-sale');
 const { generateUniquePublicCode } = require('../../../../utils/public-code');
+const { notifyDiscount } = require('../../../../utils/notifications');
+
+function isProductAvailable(product) {
+  const status = String(product?.deliveredStatus || '').trim();
+  const vendor = String(product?.takenByVendor || '').trim();
+  const availableStatus = ['Recibido', 'Disponible'].includes(status);
+  const inStock = !vendor || vendor === 'En stock' || vendor === 'No asignado';
+  return availableStatus && inStock;
+}
+
+function discountPercentOf(product) {
+  if (!product || !product.isInDiscount || !isProductAvailable(product)) return 0;
+
+  const category = String(product.category || '').trim().toLowerCase();
+  if (category === 'conjunto') return 0;
+
+  const raw = Number(product.discountAplicable) || 0;
+  return Math.min(100, Math.max(0, raw));
+}
+
+async function notifyDiscountIfNeeded(event) {
+  const data = event?.params?.data ?? {};
+  const relevant =
+    'isInDiscount' in data ||
+    'discountAplicable' in data ||
+    'deliveredStatus' in data ||
+    'takenByVendor' in data ||
+    'category' in data;
+
+  if (!relevant) return;
+
+  const where = event?.params?.where ?? {};
+  let rows = [];
+
+  if (where.documentId) {
+    rows = await strapi.db.query(PRODUCT_UID).findMany({
+      where: { documentId: where.documentId },
+      limit: 5,
+    });
+  } else if (where.id) {
+    rows = await strapi.db.query(PRODUCT_UID).findMany({
+      where: { id: where.id },
+      limit: 5,
+    });
+  }
+
+  if (!rows || rows.length === 0) return;
+  if (!rows.some((row) => row.publishedAt)) return;
+
+  const current =
+    rows.find((row) => String(row.id) === String(where.id)) ||
+    rows.find((row) => row.publishedAt) ||
+    rows[0];
+
+  if (!current) return;
+
+  const oldPercent = discountPercentOf(current);
+  const next = { ...current, ...data };
+  const newPercent = discountPercentOf(next);
+
+  if (newPercent > 0 && newPercent !== oldPercent) {
+    await notifyDiscount({ ...next, documentId: current.documentId }, newPercent);
+  }
+}
 
 function pickValue(data, current, key) {
   return key in data ? data[key] : current?.[key];
@@ -66,6 +130,13 @@ module.exports = {
 
   async beforeUpdate(event) {
     await recalculateCosts(event);
+    try {
+      await notifyDiscountIfNeeded(event);
+    } catch (error) {
+      strapi.log.error(
+        `[notifications] Error notificando rebaja: ${error.message}`,
+      );
+    }
   },
 
   async afterUpdate(event) {

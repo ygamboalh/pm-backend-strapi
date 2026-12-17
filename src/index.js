@@ -182,6 +182,18 @@ module.exports = {
     await grantPermissions(strapi, 'api::client.client', ['history'], 'client');
     await grantPermissions(
       strapi,
+      'api::notification.notification',
+      ['mine', 'markRead', 'markAllRead'],
+      'client',
+    );
+    await grantPermissions(
+      strapi,
+      'api::notification.notification',
+      ['mine', 'markRead', 'markAllRead'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
       'api::client.client',
       ['me'],
       'authenticated',

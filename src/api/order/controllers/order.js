@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { notifyNewOrder, notifyOrderStatus } = require('../../../utils/notifications');
 
 const USER_UID = 'plugin::users-permissions.user';
 const ORDER_UID = 'api::order.order';
@@ -742,6 +743,7 @@ module.exports = {
         populate: ['productImage'],
       });
 
+      await notifyNewOrder(order);
       ctx.body = { data: mapOrder(order) };
     } catch (error) {
       await releaseReservation(orderCode);
@@ -889,6 +891,7 @@ module.exports = {
         populate: ['productImage'],
       });
 
+      await notifyNewOrder(order);
       ctx.body = { data: mapOrder(order) };
     } catch (error) {
       await releaseReservation(orderCode);
@@ -1086,7 +1089,9 @@ module.exports = {
         where: { documentId },
         data: { status, cancelledAt: now },
       });
-      ctx.body = { data: mapOrder(await findOrder(documentId)) };
+      const updatedOrder = await findOrder(documentId);
+      ctx.body = { data: mapOrder(updatedOrder) };
+      await notifyOrderStatus(updatedOrder, status);
       return;
     }
 
@@ -1104,7 +1109,9 @@ module.exports = {
         where: { documentId },
         data: { status, deliveredAt: now, pointsEarned },
       });
-      ctx.body = { data: mapOrder(await findOrder(documentId)) };
+      const updatedOrder = await findOrder(documentId);
+      ctx.body = { data: mapOrder(updatedOrder) };
+      await notifyOrderStatus(updatedOrder, status);
       return;
     }
 
@@ -1113,6 +1120,8 @@ module.exports = {
       data: { status, confirmedAt: now },
     });
 
-    ctx.body = { data: mapOrder(await findOrder(documentId)) };
+    const updatedOrder = await findOrder(documentId);
+    ctx.body = { data: mapOrder(updatedOrder) };
+    await notifyOrderStatus(updatedOrder, status);
   },
 };
