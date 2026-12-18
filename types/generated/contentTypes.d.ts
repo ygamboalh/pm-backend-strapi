@@ -822,6 +822,47 @@ export interface ApiGlobalGlobal extends Struct.SingleTypeSchema {
   };
 }
 
+export interface ApiNotificationNotification
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'notifications';
+  info: {
+    displayName: 'Notification';
+    pluralName: 'notifications';
+    singularName: 'notification';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    body: Schema.Attribute.Text;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    data: Schema.Attribute.JSON;
+    dedupeKey: Schema.Attribute.String;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::notification.notification'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    readAt: Schema.Attribute.DateTime;
+    recipient: Schema.Attribute.Relation<
+      'manyToOne',
+      'plugin::users-permissions.user'
+    >;
+    title: Schema.Attribute.String & Schema.Attribute.Required;
+    type: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'general'>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    url: Schema.Attribute.String;
+  };
+}
+
 export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   collectionName: 'orders';
   info: {
@@ -940,6 +981,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     gainPlanned: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainReal: Schema.Attribute.Integer & Schema.Attribute.Required;
     isInDiscount: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    localCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
@@ -957,12 +999,15 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     productLink: Schema.Attribute.Text;
     publicCode: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    purchaseOrigin: Schema.Attribute.String &
+      Schema.Attribute.DefaultTo<'internet'>;
     reservedForOrder: Schema.Attribute.String;
     reservedUntil: Schema.Attribute.DateTime;
     sellPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
     sentBy: Schema.Attribute.String & Schema.Attribute.Required;
     shippedAt: Schema.Attribute.DateTime;
     shopName: Schema.Attribute.String & Schema.Attribute.Required;
+    shopping: Schema.Attribute.Relation<'manyToOne', 'api::shopping.shopping'>;
     shopPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
     soldDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
     soldPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
@@ -1006,7 +1051,10 @@ export interface ApiShoppingShopping extends Struct.CollectionTypeSchema {
     > &
       Schema.Attribute.Private;
     poundPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
+    products: Schema.Attribute.Relation<'oneToMany', 'api::product.product'>;
     publishedAt: Schema.Attribute.DateTime;
+    purchaseType: Schema.Attribute.String &
+      Schema.Attribute.DefaultTo<'internet'>;
     sentBy: Schema.Attribute.String & Schema.Attribute.Required;
     shippingSpent: Schema.Attribute.Decimal;
     shoppingCreatedAt: Schema.Attribute.DateTime & Schema.Attribute.Required;
@@ -1640,6 +1688,7 @@ declare module '@strapi/strapi' {
       'api::encargar.encargar': ApiEncargarEncargar;
       'api::encargo.encargo': ApiEncargoEncargo;
       'api::global.global': ApiGlobalGlobal;
+      'api::notification.notification': ApiNotificationNotification;
       'api::order.order': ApiOrderOrder;
       'api::product-model.product-model': ApiProductModelProductModel;
       'api::product.product': ApiProductProduct;

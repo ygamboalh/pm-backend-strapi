@@ -135,6 +135,20 @@
     "preAsignedTo": {
       "type": "string"
     },
+    "purchaseOrigin": {
+      "type": "string",
+      "default": "internet"
+    },
+    "localCost": {
+      "type": "integer",
+      "default": 0
+    },
+    "shopping": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::shopping.shopping",
+      "inversedBy": "products"
+    },
     "condition": {
       "type": "string"
     },

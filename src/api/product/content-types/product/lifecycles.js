@@ -2,7 +2,15 @@
 
 const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
-const COST_FIELDS = ['usdPrice', 'poundPrice', 'shopPrice', 'weight'];
+const COST_FIELDS = [
+  'usdPrice',
+  'poundPrice',
+  'shopPrice',
+  'weight',
+  'sellPrice',
+  'purchaseOrigin',
+  'localCost',
+];
 const { handleLocalSale } = require('../../../order/services/local-sale');
 const { generateUniquePublicCode } = require('../../../../utils/public-code');
 const {
@@ -86,11 +94,24 @@ async function recalculateCosts(event) {
 
   if (!current) return;
 
+  const origin = String(
+    pickValue(data, current, 'purchaseOrigin') || 'internet',
+  ).trim().toLowerCase();
+  const sellPrice = Number(pickValue(data, current, 'sellPrice')) || 0;
+
+  if (origin === 'local') {
+    const localCost = Math.round(
+      Number(pickValue(data, current, 'localCost')) || 0,
+    );
+    event.params.data.totalCost = localCost;
+    event.params.data.gainPlanned = Math.round(sellPrice - localCost);
+    return;
+  }
+
   const shopPrice = Number(pickValue(data, current, 'shopPrice')) || 0;
   const poundPrice = Number(pickValue(data, current, 'poundPrice')) || 0;
   const weight = Number(pickValue(data, current, 'weight')) || 0;
   const usdPrice = Number(pickValue(data, current, 'usdPrice')) || 0;
-  const sellPrice = Number(pickValue(data, current, 'sellPrice')) || 0;
 
   const totalCost = Math.round(
     shopPrice * usdPrice * 1.12 + weight * poundPrice * usdPrice,
@@ -98,6 +119,18 @@ async function recalculateCosts(event) {
 
   event.params.data.totalCost = totalCost;
   event.params.data.gainPlanned = Math.round(sellPrice - totalCost);
+}
+
+function applyLocalCosts(data) {
+  if (String(data?.purchaseOrigin || 'internet').trim().toLowerCase() !== 'local') {
+    return;
+  }
+
+  const localCost = Math.round(Number(data.localCost) || 0);
+  const sellPrice = Number(data.sellPrice) || 0;
+  data.localCost = localCost;
+  data.totalCost = localCost;
+  data.gainPlanned = Math.round(sellPrice - localCost);
 }
 
 /**
@@ -108,6 +141,8 @@ async function recalculateCosts(event) {
 module.exports = {
   async beforeCreate(event) {
     const data = event?.params?.data ?? {};
+
+    applyLocalCosts(data);
 
     if (!data.publicCode) {
       data.publicCode = await generateUniquePublicCode(strapi, PRODUCT_UID);

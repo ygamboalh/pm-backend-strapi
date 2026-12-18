@@ -47,6 +47,10 @@
       "required": true,
       "default": false
     },
+    "purchaseType": {
+      "type": "string",
+      "default": "internet"
+    },
     "givenMoney": {
       "type": "integer",
       "required": true
@@ -67,6 +71,12 @@
       "type": "relation",
       "relation": "oneToMany",
       "target": "api::encargo.encargo",
+      "mappedBy": "shopping"
+    },
+    "products": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::product.product",
       "mappedBy": "shopping"
     }
   }
