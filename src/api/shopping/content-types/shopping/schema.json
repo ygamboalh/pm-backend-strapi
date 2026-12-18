@@ -51,6 +51,10 @@
       "type": "string",
       "default": "internet"
     },
+    "isProductPurchase": {
+      "type": "boolean",
+      "default": false
+    },
     "givenMoney": {
       "type": "integer",
       "required": true

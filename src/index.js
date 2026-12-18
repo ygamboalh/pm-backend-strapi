@@ -109,6 +109,48 @@ async function backfillPublicCodes(strapi) {
   }
 }
 
+async function backfillProductPurchaseFlags(strapi) {
+  try {
+    const connection = strapi.db.connection;
+
+    await connection('shoppings')
+      .whereNull('is_product_purchase')
+      .update({ is_product_purchase: false });
+    await connection('shoppings')
+      .whereNull('purchase_type')
+      .update({ purchase_type: 'internet' });
+
+    const linkedRows = await connection('products_shopping_lnk')
+      .distinct('shopping_id');
+    const localRows = await connection('shoppings')
+      .where({ purchase_type: 'local' })
+      .select('id');
+    const ids = [
+      ...new Set([
+        ...linkedRows.map((row) => Number(row.shopping_id)).filter(Boolean),
+        ...localRows.map((row) => Number(row.id)).filter(Boolean),
+      ]),
+    ];
+
+    if (ids.length === 0) return;
+
+    for (const id of ids) {
+      await strapi.db.query('api::shopping.shopping').update({
+        where: { id },
+        data: { isProductPurchase: true },
+      });
+    }
+
+    strapi.log.info(
+      `Marcadas ${ids.length} compras como compras de productos.`,
+    );
+  } catch (error) {
+    strapi.log.error(
+      `No se pudieron marcar las compras de productos: ${error.message}`,
+    );
+  }
+}
+
 async function repairSoldReservations(strapi) {
   try {
     const products = await strapi.db.query('api::product.product').findMany({
@@ -154,6 +196,7 @@ module.exports = {
   async bootstrap({ strapi }) {
     logListeningAddress(strapi);
     await backfillPublicCodes(strapi);
+    await backfillProductPurchaseFlags(strapi);
     await repairSoldReservations(strapi);
 
     await grantPermissions(strapi, 'api::cash.cash', [
