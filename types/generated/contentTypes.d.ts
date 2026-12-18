@@ -975,6 +975,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     dateTakenByVendor: Schema.Attribute.DateTime;
     deliveredStatus: Schema.Attribute.String & Schema.Attribute.Required;
     discountAplicable: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    freeShipping: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     gainPercent: Schema.Attribute.Integer &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<30>;

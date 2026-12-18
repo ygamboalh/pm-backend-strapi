@@ -580,6 +580,7 @@ module.exports = {
         discountPercent: pricing.discountPercent,
         discountAmount: pricing.productDiscountAmount,
         hasDiscount: pricing.hasDiscount,
+        freeShipping: Boolean(product.freeShipping),
       });
     }
 
@@ -631,10 +632,10 @@ module.exports = {
     const deliveryZone = zoneFields[body.deliveryZone]
       ? body.deliveryZone
       : 'local';
-    const deliveryTax = Math.max(
-      0,
-      Number(configuration?.[zoneFields[deliveryZone]]) || 0,
-    );
+    const requiresShipping = lines.some((line) => !line.freeShipping);
+    const deliveryTax = requiresShipping
+      ? Math.max(0, Number(configuration?.[zoneFields[deliveryZone]]) || 0)
+      : 0;
     const total = productPrice + deliveryTax;
 
     const orderCode = buildOrderCode();

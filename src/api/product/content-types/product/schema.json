@@ -123,6 +123,10 @@
       "type": "boolean",
       "default": false
     },
+    "freeShipping": {
+      "type": "boolean",
+      "default": false
+    },
     "soldToClient": {
       "type": "string"
     },

@@ -91,6 +91,7 @@ function mapProduct(product, status, usdPrice) {
     status,
     discountPercent,
     inDiscount: discountPercent > 0,
+    freeShipping: Boolean(product.freeShipping),
     reserved: hasActiveReservation(product),
   };
 }
