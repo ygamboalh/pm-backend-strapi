@@ -66,5 +66,23 @@ module.exports = {
         middlewares: [],
       },
     },
+    {
+      method: 'PUT',
+      path: '/clients/:documentId',
+      handler: 'client.updateClient',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'DELETE',
+      path: '/clients/:documentId',
+      handler: 'client.deleteClient',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
   ],
 };

@@ -288,6 +288,13 @@ function recalculateOrderAfterItemCancel(order, remainingItems) {
   };
 }
 
+function toNumberInRange(value, fallback, max) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(0, Math.round(number)));
+}
+
 module.exports = {
   async find(ctx) {
     const [users, orders, encargos] = await Promise.all([
@@ -895,6 +902,167 @@ module.exports = {
       }
       throw error;
     }
+  },
+
+  async updateClient(ctx) {
+    const documentId = normalizeText(ctx.params?.documentId);
+
+    if (!documentId) {
+      ctx.throw(400, 'Selecciona un cliente');
+    }
+
+    const current = await strapi.db.query(USER_UID).findOne({
+      where: { documentId },
+      populate: ['role'],
+    });
+
+    if (!current) {
+      ctx.throw(404, 'No se encontró el cliente');
+    }
+
+    if (current.role?.type !== 'client') {
+      ctx.throw(403, 'Solo se pueden editar cuentas de clientes');
+    }
+
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const name = normalizeText(
+      body.clientName !== undefined ? body.clientName : current.clientName,
+    );
+    const email = normalizeText(
+      body.email !== undefined ? body.email : current.email,
+    ).toLowerCase();
+    const phone = normalizeText(
+      body.clientPhoneNumber !== undefined
+        ? body.clientPhoneNumber
+        : current.clientPhoneNumber,
+    );
+
+    if (name.length < 2) {
+      ctx.throw(400, 'Escribe el nombre completo del cliente');
+    }
+
+    if (!EMAIL_PATTERN.test(email)) {
+      ctx.throw(400, 'Escribe un correo válido');
+    }
+
+    if (phoneDigits(phone).length < 6) {
+      ctx.throw(400, 'Escribe un teléfono válido');
+    }
+
+    if (email !== normalizeText(current.email).toLowerCase()) {
+      const duplicate = await strapi.db.query(USER_UID).findOne({
+        where: { email },
+      });
+
+      if (duplicate && duplicate.id !== current.id) {
+        ctx.throw(400, 'Ya existe un cliente con ese correo');
+      }
+    }
+
+    const data = {
+      clientName: name,
+      email,
+      clientPhoneNumber: phone,
+    };
+
+    if (body.clientCategory !== undefined) {
+      data.clientCategory =
+        normalizeText(body.clientCategory) ||
+        normalizeText(current.clientCategory) ||
+        'Registrado';
+    }
+
+    if (body.earnedPoints !== undefined) {
+      data.earnedPoints = toNumberInRange(
+        body.earnedPoints,
+        Number(current.earnedPoints) || 0,
+        999999,
+      );
+    }
+
+    const discountFields = [
+      'firstDiscount',
+      'bronceDiscount',
+      'silverDiscount',
+      'goldDiscount',
+    ];
+
+    for (const field of discountFields) {
+      if (body[field] !== undefined) {
+        data[field] = toNumberInRange(
+          body[field],
+          Number(current[field]) || 0,
+          100,
+        );
+      }
+    }
+
+    if (body.blocked !== undefined) {
+      data.blocked = Boolean(body.blocked);
+    }
+
+    if (body.confirmed !== undefined) {
+      data.confirmed = Boolean(body.confirmed);
+    }
+
+    const updated = await strapi.documents(USER_UID).update({
+      documentId: current.documentId,
+      data,
+    });
+
+    ctx.body = {
+      data: {
+        id: updated.documentId || String(updated.id),
+        documentId: updated.documentId,
+        username: updated.username || '',
+        name: updated.clientName || updated.username || 'Cliente',
+        clientName: updated.clientName || '',
+        email: updated.email || '',
+        phone: updated.clientPhoneNumber || '',
+        clientPhoneNumber: updated.clientPhoneNumber || '',
+        category: updated.clientCategory || '',
+        clientCategory: updated.clientCategory || '',
+        earnedPoints: Number(updated.earnedPoints) || 0,
+        firstDiscount: Number(updated.firstDiscount) || 0,
+        bronceDiscount: Number(updated.bronceDiscount) || 0,
+        silverDiscount: Number(updated.silverDiscount) || 0,
+        goldDiscount: Number(updated.goldDiscount) || 0,
+        blocked: Boolean(updated.blocked),
+        confirmed: Boolean(updated.confirmed),
+      },
+    };
+  },
+
+  async deleteClient(ctx) {
+    const documentId = normalizeText(ctx.params?.documentId);
+
+    if (!documentId) {
+      ctx.throw(400, 'Selecciona un cliente');
+    }
+
+    const current = await strapi.db.query(USER_UID).findOne({
+      where: { documentId },
+      populate: ['role'],
+    });
+
+    if (!current) {
+      ctx.throw(404, 'No se encontró el cliente');
+    }
+
+    if (current.role?.type !== 'client') {
+      ctx.throw(403, 'Solo se pueden eliminar cuentas de clientes');
+    }
+
+    await strapi.db.query(USER_UID).delete({
+      where: { id: current.id },
+    });
+
+    ctx.body = {
+      data: {
+        ok: true,
+        documentId,
+      },
+    };
   },
 
   async register(ctx) {

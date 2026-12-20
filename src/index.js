@@ -221,6 +221,12 @@ module.exports = {
       ['updateMe'],
       'authenticated',
     );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['updateClient', 'deleteClient'],
+      'authenticated',
+    );
     await grantPermissions(strapi, 'api::client.client', ['me'], 'client');
     await grantPermissions(strapi, 'api::client.client', ['history'], 'client');
     await grantPermissions(
