@@ -1,0 +1,96 @@
+{
+  "kind": "collectionType",
+  "collectionName": "monthly_reports",
+  "info": {
+    "singularName": "monthly-report",
+    "pluralName": "monthly-reports",
+    "displayName": "Monthly Report"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "monthKey": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "year": {
+      "type": "integer",
+      "required": true
+    },
+    "month": {
+      "type": "integer",
+      "required": true
+    },
+    "isClosed": {
+      "type": "boolean",
+      "default": false,
+      "required": true
+    },
+    "closedAt": {
+      "type": "datetime"
+    },
+    "salesGoal": {
+      "type": "integer",
+      "default": 0,
+      "required": true
+    },
+    "salesCount": {
+      "type": "integer",
+      "default": 0
+    },
+    "totalSales": {
+      "type": "integer",
+      "default": 0
+    },
+    "recoveredInvestment": {
+      "type": "integer",
+      "default": 0
+    },
+    "salesCost": {
+      "type": "integer",
+      "default": 0
+    },
+    "realGain": {
+      "type": "integer",
+      "default": 0
+    },
+    "marginPercent": {
+      "type": "decimal",
+      "default": 0
+    },
+    "purchaseCount": {
+      "type": "integer",
+      "default": 0
+    },
+    "purchaseInvestment": {
+      "type": "integer",
+      "default": 0
+    },
+    "cashBalance": {
+      "type": "integer",
+      "default": 0
+    },
+    "storeInventory": {
+      "type": "integer",
+      "default": 0
+    },
+    "purchasedInventory": {
+      "type": "integer",
+      "default": 0
+    },
+    "pendingShipping": {
+      "type": "integer",
+      "default": 0
+    },
+    "totalFund": {
+      "type": "integer",
+      "default": 0
+    },
+    "notes": {
+      "type": "text"
+    }
+  }
+}

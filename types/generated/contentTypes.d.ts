@@ -822,6 +822,63 @@ export interface ApiGlobalGlobal extends Struct.SingleTypeSchema {
   };
 }
 
+export interface ApiMonthlyReportMonthlyReport
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'monthly_reports';
+  info: {
+    displayName: 'Monthly Report';
+    pluralName: 'monthly-reports';
+    singularName: 'monthly-report';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    cashBalance: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    closedAt: Schema.Attribute.DateTime;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    isClosed: Schema.Attribute.Boolean &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<false>;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::monthly-report.monthly-report'
+    > &
+      Schema.Attribute.Private;
+    marginPercent: Schema.Attribute.Decimal & Schema.Attribute.DefaultTo<0>;
+    month: Schema.Attribute.Integer & Schema.Attribute.Required;
+    monthKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    notes: Schema.Attribute.Text;
+    pendingShipping: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    publishedAt: Schema.Attribute.DateTime;
+    purchaseCount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    purchasedInventory: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
+    purchaseInvestment: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
+    realGain: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    recoveredInvestment: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
+    salesCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    salesCount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    salesGoal: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<0>;
+    storeInventory: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    totalFund: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    totalSales: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    year: Schema.Attribute.Integer & Schema.Attribute.Required;
+  };
+}
+
 export interface ApiNotificationNotification
   extends Struct.CollectionTypeSchema {
   collectionName: 'notifications';
@@ -1691,6 +1748,7 @@ declare module '@strapi/strapi' {
       'api::encargar.encargar': ApiEncargarEncargar;
       'api::encargo.encargo': ApiEncargoEncargo;
       'api::global.global': ApiGlobalGlobal;
+      'api::monthly-report.monthly-report': ApiMonthlyReportMonthlyReport;
       'api::notification.notification': ApiNotificationNotification;
       'api::order.order': ApiOrderOrder;
       'api::product-model.product-model': ApiProductModelProductModel;

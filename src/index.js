@@ -243,6 +243,12 @@ module.exports = {
     );
     await grantPermissions(
       strapi,
+      'api::monthly-report.monthly-report',
+      ['find', 'saveGoal', 'close'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
       'api::client.client',
       ['me'],
       'authenticated',
