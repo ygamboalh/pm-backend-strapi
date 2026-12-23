@@ -152,7 +152,7 @@ async function handleLocalSale(strapi, productDocumentId) {
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: {
       orderCode: sold.reservedForOrder,
-      status: { $in: ['Pendiente', 'Confirmada'] },
+      status: { $in: ['Pendiente', 'Confirmada', 'En camino'] },
     },
   });
 

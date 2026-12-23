@@ -7,7 +7,15 @@ const USER_UID = 'plugin::users-permissions.user';
 const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
 const RESERVATION_HOURS = 12;
-const ORDER_STATUSES = ['Pendiente', 'Confirmada', 'Cancelada', 'Entregada'];
+const ORDER_STATUSES = ['Pendiente', 'Confirmada', 'En camino', 'Cancelada', 'Entregada'];
+const ORDER_TRANSITIONS = {
+  Pendiente: ['Confirmada', 'Cancelada'],
+  Reservado: ['Confirmada', 'Cancelada'],
+  Confirmada: ['En camino', 'Cancelada'],
+  'En camino': ['Entregada', 'Cancelada'],
+  Entregada: [],
+  Cancelada: [],
+};
 
 function normalizeText(value) {
   return String(value ?? '').trim();
@@ -605,7 +613,7 @@ module.exports = {
     const activeDiscounts = await strapi.db.query(ORDER_UID).count({
       where: {
         clientDocumentId: user.documentId || String(user.id),
-        status: { $in: ['Pendiente', 'Confirmada'] },
+        status: { $in: ['Pendiente', 'Confirmada', 'En camino'] },
         discountPercent: { $gt: 0 },
       },
     });
@@ -811,7 +819,7 @@ module.exports = {
     const activeDiscounts = await strapi.db.query(ORDER_UID).count({
       where: {
         clientDocumentId: user.documentId || String(user.id),
-        status: { $in: ['Pendiente', 'Confirmada'] },
+        status: { $in: ['Pendiente', 'Confirmada', 'En camino'] },
         discountPercent: { $gt: 0 },
       },
     });
@@ -1082,6 +1090,14 @@ module.exports = {
       return;
     }
 
+    const allowedTransitions = ORDER_TRANSITIONS[order.status] || [];
+    if (!allowedTransitions.includes(status)) {
+      ctx.throw(
+        400,
+        `No se puede cambiar el pedido de "${order.status}" a "${status}"`,
+      );
+    }
+
     const now = new Date().toISOString();
 
     if (status === 'Cancelada') {
@@ -1118,7 +1134,10 @@ module.exports = {
 
     await strapi.db.query(ORDER_UID).update({
       where: { documentId },
-      data: { status, confirmedAt: now },
+      data:
+        status === 'Confirmada'
+          ? { status, confirmedAt: now }
+          : { status },
     });
 
     const updatedOrder = await findOrder(documentId);

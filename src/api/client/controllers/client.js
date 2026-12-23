@@ -142,7 +142,7 @@ function phoneKey(value) {
 function summarizeOrders(orders = []) {
   const delivered = orders.filter((order) => order.status === 'Entregada');
   const pending = orders.filter((order) =>
-    ['Pendiente', 'Confirmada'].includes(order.status),
+    ['Pendiente', 'Confirmada', 'En camino'].includes(order.status),
   );
 
   return {

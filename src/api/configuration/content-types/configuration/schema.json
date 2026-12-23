@@ -82,6 +82,10 @@
     "generalMessage": {
       "type": "string",
       "required": false
+    },
+    "messengerPhone": {
+      "type": "string",
+      "required": false
     }
   }
 }

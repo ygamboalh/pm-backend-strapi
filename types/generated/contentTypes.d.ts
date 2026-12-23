@@ -680,6 +680,7 @@ export interface ApiConfigurationConfiguration
       'api::configuration.configuration'
     > &
       Schema.Attribute.Private;
+    messengerPhone: Schema.Attribute.String;
     pendingEncargos: Schema.Attribute.Integer & Schema.Attribute.Required;
     poundPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
     publishedAt: Schema.Attribute.DateTime;

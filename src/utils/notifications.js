@@ -169,7 +169,11 @@ async function notifyOrderStatus(order, status) {
         ? 'Pedido cancelado'
         : status === 'Entregada'
           ? 'Pedido entregado'
-          : 'Pedido actualizado';
+          : status === 'En camino'
+            ? 'Pedido en camino'
+            : status === 'Confirmada'
+              ? 'Pedido confirmado'
+              : 'Pedido actualizado';
 
     await notifyRecipients(recipientIds, {
       type: 'order_status',
