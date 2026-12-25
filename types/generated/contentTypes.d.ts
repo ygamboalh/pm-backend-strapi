@@ -840,6 +840,7 @@ export interface ApiMonthlyReportMonthlyReport
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    deliveredOrders: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     isClosed: Schema.Attribute.Boolean &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<false>;
@@ -865,6 +866,7 @@ export interface ApiMonthlyReportMonthlyReport
     realGain: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     recoveredInvestment: Schema.Attribute.Integer &
       Schema.Attribute.DefaultTo<0>;
+    registeredClients: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     salesCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     salesCount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     salesGoal: Schema.Attribute.Integer &

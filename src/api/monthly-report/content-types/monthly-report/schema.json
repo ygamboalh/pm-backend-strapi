@@ -89,6 +89,14 @@
       "type": "integer",
       "default": 0
     },
+    "registeredClients": {
+      "type": "integer",
+      "default": 0
+    },
+    "deliveredOrders": {
+      "type": "integer",
+      "default": 0
+    },
     "notes": {
       "type": "text"
     }

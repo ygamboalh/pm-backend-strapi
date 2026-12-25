@@ -16,6 +16,8 @@ const METRIC_FIELDS = [
   'purchasedInventory',
   'pendingShipping',
   'totalFund',
+  'registeredClients',
+  'deliveredOrders',
 ];
 
 function normalizeText(value) {
