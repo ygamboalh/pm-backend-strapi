@@ -186,7 +186,7 @@ async function findShareableProduct(strapi, product) {
 }
 
 const STORE_PUBLIC_URL = (
-  process.env.STORE_PUBLIC_URL || 'https://pm-niquero.vercel.app'
+  process.env.STORE_PUBLIC_URL || 'https://www.pm-niquero.com'
 ).replace(/\/+$/, '');
 
 const FALLBACK_OG_IMAGE =
