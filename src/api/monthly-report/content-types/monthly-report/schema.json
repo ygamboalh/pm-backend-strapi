@@ -61,6 +61,46 @@
       "type": "decimal",
       "default": 0
     },
+    "operatingExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "houseExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "customsExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "taxExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "familyExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "refundExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "otherOperatingExpenses": {
+      "type": "integer",
+      "default": 0
+    },
+    "netGain": {
+      "type": "integer",
+      "default": 0
+    },
+    "netMarginPercent": {
+      "type": "decimal",
+      "default": 0
+    },
+    "netProfitTracked": {
+      "type": "boolean",
+      "default": false
+    },
     "purchaseCount": {
       "type": "integer",
       "default": 0

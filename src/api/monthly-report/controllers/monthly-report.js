@@ -9,6 +9,15 @@ const METRIC_FIELDS = [
   'salesCost',
   'realGain',
   'marginPercent',
+  'operatingExpenses',
+  'houseExpenses',
+  'customsExpenses',
+  'taxExpenses',
+  'familyExpenses',
+  'refundExpenses',
+  'otherOperatingExpenses',
+  'netGain',
+  'netMarginPercent',
   'purchaseCount',
   'purchaseInvestment',
   'cashBalance',
@@ -137,10 +146,11 @@ module.exports = {
       closedAt: new Date().toISOString(),
       salesGoal: toNonNegativeInt(salesGoal),
       notes: normalizeText(body.notes).slice(0, 1000) || null,
+      netProfitTracked: true,
     };
 
     for (const field of METRIC_FIELDS) {
-      if (field === 'marginPercent') {
+      if (field === 'marginPercent' || field === 'netMarginPercent') {
         const value = Number(body[field]);
         data[field] = Number.isFinite(value) ? Math.round(value * 100) / 100 : 0;
       } else {
