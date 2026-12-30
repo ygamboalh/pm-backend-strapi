@@ -60,6 +60,56 @@ function hasActiveReservation(product) {
   return Number.isFinite(time) && time > Date.now();
 }
 
+function absoluteUrl(value, ctx) {
+  const raw = normalizeText(value);
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const base =
+    strapi.config.get('server.url') ||
+    process.env.PUBLIC_URL ||
+    ctx?.request?.origin ||
+    '';
+  if (!base) return raw;
+  return `${String(base).replace(/\/+$/, '')}${
+    raw.startsWith('/') ? '' : '/'
+  }${raw}`;
+}
+
+async function attachMissingProductImages(sales) {
+  const list = Array.isArray(sales) ? sales : [];
+  const missingIds = [
+    ...new Set(
+      list
+        .filter((sale) => !sale.productImage && sale.productDocumentId)
+        .map((sale) => sale.productDocumentId),
+    ),
+  ];
+  if (missingIds.length === 0) return list;
+
+  const products =
+    (await strapi.db.query(PRODUCT_UID).findMany({
+      where: {
+        documentId: { $in: missingIds },
+        publishedAt: { $notNull: true },
+      },
+      populate: ['productImage'],
+    })) || [];
+  const imageByProduct = new Map();
+  for (const product of products) {
+    const image = mediaUrl(firstMedia(product.productImage));
+    if (image) imageByProduct.set(product.documentId, image);
+  }
+
+  return list.map((sale) =>
+    sale.productImage || !imageByProduct.has(sale.productDocumentId)
+      ? sale
+      : {
+          ...sale,
+          productImage: imageByProduct.get(sale.productDocumentId),
+        },
+  );
+}
+
 function mapSale(row, options = {}) {
   if (!row) return null;
   const mapped = {
@@ -73,7 +123,7 @@ function mapSale(row, options = {}) {
     productName: row.productName || 'Producto',
     productCategory: row.productCategory || '',
     productCondition: row.productCondition || '',
-    productImage: row.productImage || null,
+    productImage: absoluteUrl(row.productImage, options.ctx),
     productStatus: row.productStatus || 'available',
     saleMode: row.saleMode || 'sin_producto',
     productReservedByRequest: Boolean(row.productReservedByRequest),
@@ -289,7 +339,7 @@ module.exports = {
           productName: product.productDescription || 'Producto',
           productCategory: product.category || '',
           productCondition: product.condition || '',
-          productImage: mediaUrl(image),
+          productImage: absoluteUrl(mediaUrl(image), ctx),
           productStatus: available ? 'available' : 'coming',
           productCost: Math.round(Number(product.totalCost) || 0),
           saleMode,
@@ -312,7 +362,7 @@ module.exports = {
       });
       await notifyAdminsRequest(sale, gestorName);
 
-      ctx.body = { data: mapSale(sale) };
+      ctx.body = { data: mapSale(sale, { ctx }) };
     } catch (error) {
       if (reserveProduct) {
         await strapi.db.query(PRODUCT_UID).updateMany({
@@ -334,8 +384,9 @@ module.exports = {
       limit: 500,
     });
     const commissionPercent = await getCommissionPercent();
+    const withImages = await attachMissingProductImages(sales || []);
     ctx.body = {
-      data: (sales || []).map((sale) => mapSale(sale)),
+      data: withImages.map((sale) => mapSale(sale, { ctx })),
       meta: { commissionPercent },
     };
   },
@@ -355,8 +406,11 @@ module.exports = {
       limit: 500,
     });
     const commissionPercent = await getCommissionPercent();
+    const withImages = await attachMissingProductImages(sales || []);
     ctx.body = {
-      data: (sales || []).map((sale) => mapSale(sale, { admin: true })),
+      data: withImages.map((sale) =>
+        mapSale(sale, { admin: true, ctx }),
+      ),
       meta: { commissionPercent },
     };
   },
@@ -380,7 +434,7 @@ module.exports = {
       where: { documentId },
       data: { status: 'Cancelada' },
     });
-    ctx.body = { data: mapSale(updated) };
+    ctx.body = { data: mapSale(updated, { ctx }) };
   },
 
   async reject(ctx) {
@@ -414,7 +468,7 @@ module.exports = {
       data: { saleDocumentId: sale.documentId, saleCode: sale.saleCode },
       dedupeKey: `gestor-sale-rejected:${sale.documentId}`,
     });
-    ctx.body = { data: mapSale(updated, { admin: true }) };
+    ctx.body = { data: mapSale(updated, { admin: true, ctx }) };
   },
 
   async close(ctx) {
@@ -569,6 +623,6 @@ module.exports = {
       dedupeKey: `gestor-sale-closed:${sale.documentId}`,
     });
 
-    ctx.body = { data: mapSale(updated, { admin: true }) };
+    ctx.body = { data: mapSale(updated, { admin: true, ctx }) };
   },
 };
