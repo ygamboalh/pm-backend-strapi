@@ -108,6 +108,12 @@
     "requestedAt": {
       "type": "datetime"
     },
+    "acceptedAt": {
+      "type": "datetime"
+    },
+    "acceptedByDocumentId": {
+      "type": "string"
+    },
     "closedAt": {
       "type": "datetime"
     },

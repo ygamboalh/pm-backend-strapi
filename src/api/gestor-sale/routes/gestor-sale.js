@@ -40,6 +40,12 @@ module.exports = {
     },
     {
       method: 'PUT',
+      path: '/gestor-sales/:documentId/accept',
+      handler: 'gestor-sale.accept',
+      config: { policies: [], middlewares: [] },
+    },
+    {
+      method: 'PUT',
       path: '/gestor-sales/:documentId/reject',
       handler: 'gestor-sale.reject',
       config: { policies: [], middlewares: [] },

@@ -853,6 +853,8 @@ export interface ApiGestorSaleGestorSale extends Struct.CollectionTypeSchema {
     draftAndPublish: false;
   };
   attributes: {
+    acceptedAt: Schema.Attribute.DateTime;
+    acceptedByDocumentId: Schema.Attribute.String;
     clientDocumentId: Schema.Attribute.String;
     clientName: Schema.Attribute.String;
     clientPhone: Schema.Attribute.String;
