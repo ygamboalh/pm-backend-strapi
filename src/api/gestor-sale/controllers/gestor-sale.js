@@ -1,0 +1,574 @@
+'use strict';
+
+const {
+  normalizeText,
+  phoneDigits,
+  roleType,
+  userDocumentId,
+  getAuthUser,
+  requireAdmin,
+  requireGestor,
+  buildCode,
+  getCommissionPercent,
+  commissionFor,
+  createCashMovement,
+  findUserByDocumentId,
+  USER_UID,
+} = require('../../../utils/gestor');
+const { notifyRecipients } = require('../../../utils/notifications');
+
+const PRODUCT_UID = 'api::product.product';
+const SALE_UID = 'api::gestor-sale.gestor-sale';
+const RESERVATION_DAYS = 7;
+
+function firstMedia(value) {
+  return Array.isArray(value) ? value[0] ?? null : value ?? null;
+}
+
+function mediaUrl(media) {
+  if (!media) return null;
+  return (
+    media.formats?.small?.url ||
+    media.formats?.thumbnail?.url ||
+    media.url ||
+    null
+  );
+}
+
+function gestorNames(user) {
+  return [
+    normalizeText(user?.clientName),
+    normalizeText(user?.username),
+    normalizeText(user?.email),
+  ].filter(Boolean);
+}
+
+function belongsToGestor(product, gestor) {
+  const documentId = userDocumentId(gestor);
+  if (product.gestorDocumentId && product.gestorDocumentId === documentId) {
+    return true;
+  }
+  if (product.gestorDocumentId) return false;
+  const vendor = normalizeText(product.takenByVendor);
+  if (!vendor || ['En stock', 'No asignado'].includes(vendor)) return false;
+  return gestorNames(gestor).includes(vendor);
+}
+
+function hasActiveReservation(product) {
+  if (!product?.reservedUntil) return false;
+  const time = new Date(product.reservedUntil).getTime();
+  return Number.isFinite(time) && time > Date.now();
+}
+
+function mapSale(row, options = {}) {
+  if (!row) return null;
+  const mapped = {
+    id: row.documentId,
+    documentId: row.documentId,
+    saleCode: row.saleCode || '',
+    gestorDocumentId: row.gestorDocumentId || '',
+    gestorName: row.gestorName || '',
+    gestorPhone: row.gestorPhone || '',
+    productDocumentId: row.productDocumentId || '',
+    productName: row.productName || 'Producto',
+    productCategory: row.productCategory || '',
+    productCondition: row.productCondition || '',
+    productImage: row.productImage || null,
+    productStatus: row.productStatus || 'available',
+    saleMode: row.saleMode || 'sin_producto',
+    productReservedByRequest: Boolean(row.productReservedByRequest),
+    clientDocumentId: row.clientDocumentId || '',
+    clientName: row.clientName || '',
+    clientPhone: row.clientPhone || '',
+    estimatedPrice: Math.round(Number(row.estimatedPrice) || 0),
+    estimatedCommissionPercent: Number(row.estimatedCommissionPercent) || 0,
+    estimatedCommission: Math.round(Number(row.estimatedCommission) || 0),
+    finalSalePrice: Math.round(Number(row.finalSalePrice) || 0),
+    commissionPercent: Number(row.commissionPercent) || 0,
+    commissionAmount: Math.round(Number(row.commissionAmount) || 0),
+    status: row.status || 'Pendiente',
+    paymentStatus: row.paymentStatus || '',
+    paymentDocumentId: row.paymentDocumentId || '',
+    note: row.note || '',
+    requestedAt: row.requestedAt || row.createdAt || null,
+    closedAt: row.closedAt || null,
+    closedByDocumentId: row.closedByDocumentId || '',
+    rejectedAt: row.rejectedAt || null,
+    rejectionReason: row.rejectionReason || '',
+    createdAt: row.createdAt || null,
+    updatedAt: row.updatedAt || null,
+  };
+
+  if (options.admin) {
+    mapped.productCost = Math.round(Number(row.productCost) || 0);
+  }
+
+  return mapped;
+}
+
+async function releaseSaleReservation(sale) {
+  if (!sale?.productReservedByRequest || !sale?.saleCode) return;
+  await strapi.db.query(PRODUCT_UID).updateMany({
+    where: { reservedForOrder: sale.saleCode },
+    data: { reservedUntil: null, reservedForOrder: null },
+  });
+}
+
+async function notifyGestorUser(gestorDocumentId, payload) {
+  const user = await findUserByDocumentId(gestorDocumentId);
+  if (!user?.id) return;
+  await notifyRecipients([user.id], payload);
+}
+
+async function notifyAdminsRequest(sale, gestorName) {
+  const admins = await strapi.db.query(USER_UID).findMany({
+    populate: ['role'],
+    limit: 500,
+  });
+  const ids = (admins || [])
+    .filter((item) => ['authenticated', 'admin'].includes(roleType(item)))
+    .map((item) => item.id);
+  await notifyRecipients(ids, {
+    type: 'gestor_sale_request',
+    title: 'Nueva solicitud de venta',
+    body: `${gestorName || 'Un gestor'} solicitó vender "${
+      sale.productName
+    }" por ${sale.estimatedPrice ? `$${sale.estimatedPrice}` : 'precio por definir'}.`,
+    url: '/solicitudes-venta',
+    data: {
+      saleDocumentId: sale.documentId,
+      saleCode: sale.saleCode,
+    },
+    dedupeKey: `gestor-sale-request:${sale.documentId}`,
+  });
+}
+
+module.exports = {
+  async getSettings(ctx) {
+    const user = await getAuthUser(ctx);
+    if (
+      !['gestor', 'authenticated', 'admin'].includes(roleType(user))
+    ) {
+      ctx.throw(403, 'No tienes permiso para ver esta configuración');
+    }
+    const commissionPercent = await getCommissionPercent();
+    ctx.body = { data: { commissionPercent } };
+  },
+
+  async create(ctx) {
+    const user = await getAuthUser(ctx);
+    requireGestor(user);
+
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const productDocumentId = normalizeText(body.productDocumentId);
+    if (!productDocumentId) {
+      ctx.throw(400, 'Selecciona un producto');
+    }
+
+    const product = await strapi.db.query(PRODUCT_UID).findOne({
+      where: {
+        documentId: productDocumentId,
+        publishedAt: { $notNull: true },
+      },
+      populate: ['productImage'],
+    });
+
+    if (!product) {
+      ctx.throw(404, 'No se encontró el producto');
+    }
+
+    if (product.deliveredStatus === 'Vendido') {
+      ctx.throw(409, 'Este producto ya fue vendido');
+    }
+
+    const available = ['Recibido', 'Disponible'].includes(
+      product.deliveredStatus,
+    );
+    const coming = ['Comprado', 'Enviado'].includes(product.deliveredStatus);
+    if (!available && !coming) {
+      ctx.throw(409, 'Este producto no está disponible para venta');
+    }
+
+    const gestorDocumentId = userDocumentId(user);
+    const gestorName =
+      normalizeText(user.clientName) ||
+      normalizeText(user.username) ||
+      normalizeText(user.email) ||
+      'Gestor';
+    const heldByGestor = belongsToGestor(product, user);
+    const vendor = normalizeText(product.takenByVendor);
+    const vendorInStock = !vendor || vendor === 'En stock' || vendor === 'No asignado';
+
+    if (available && !heldByGestor && !vendorInStock) {
+      ctx.throw(409, 'Este producto está asignado a otro gestor');
+    }
+
+    if (available && !heldByGestor && hasActiveReservation(product)) {
+      ctx.throw(409, 'Este producto está apartado por otro cliente');
+    }
+
+    const existingPending = await strapi.db.query(SALE_UID).findOne({
+      where: {
+        productDocumentId,
+        status: 'Pendiente',
+      },
+    });
+    if (existingPending) {
+      ctx.throw(409, 'Ya existe una solicitud pendiente para este producto');
+    }
+
+    let clientDocumentId = normalizeText(body.clientDocumentId);
+    let clientName = normalizeText(body.clientName);
+    let clientPhone = normalizeText(body.clientPhone);
+
+    if (clientDocumentId) {
+      const client = await findUserByDocumentId(clientDocumentId);
+      if (!client || roleType(client) !== 'client') {
+        ctx.throw(400, 'No se encontró el cliente seleccionado');
+      }
+      clientName =
+        clientName ||
+        normalizeText(client.clientName) ||
+        normalizeText(client.username) ||
+        'Cliente';
+      clientPhone = clientPhone || normalizeText(client.clientPhoneNumber);
+    }
+
+    if (phoneDigits(clientPhone).length > 0 && phoneDigits(clientPhone).length < 6) {
+      ctx.throw(400, 'Escribe un teléfono de cliente válido');
+    }
+
+    const estimatedPrice = Math.round(
+      Number(product.sellPrice) || Number(product.outPrice) || 0,
+    );
+    const commissionPercent = await getCommissionPercent();
+    const estimatedCommission = commissionFor(
+      estimatedPrice,
+      commissionPercent,
+    );
+    const saleMode =
+      heldByGestor || body.saleMode === 'con_producto'
+        ? 'con_producto'
+        : 'sin_producto';
+    const saleCode = buildCode('GS');
+    const image = firstMedia(product.productImage);
+    const reserveProduct = available && !heldByGestor;
+    const reservationUntil = new Date(
+      Date.now() + RESERVATION_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    if (reserveProduct) {
+      const reservation = await strapi.db.query(PRODUCT_UID).updateMany({
+        where: {
+          documentId: productDocumentId,
+          deliveredStatus: { $in: ['Recibido', 'Disponible'] },
+          reservedUntil: { $null: true },
+        },
+        data: {
+          reservedUntil: reservationUntil,
+          reservedForOrder: saleCode,
+        },
+      });
+      const count =
+        typeof reservation === 'number'
+          ? reservation
+          : Number(reservation?.count) || 0;
+      if (count === 0) {
+        ctx.throw(409, 'El producto acaba de ser apartado. Inténtalo de nuevo');
+      }
+    }
+
+    try {
+      const created = await strapi.db.query(SALE_UID).create({
+        data: {
+          saleCode,
+          gestorDocumentId,
+          gestorName,
+          gestorPhone: normalizeText(user.clientPhoneNumber),
+          productDocumentId,
+          productName: product.productDescription || 'Producto',
+          productCategory: product.category || '',
+          productCondition: product.condition || '',
+          productImage: mediaUrl(image),
+          productStatus: available ? 'available' : 'coming',
+          productCost: Math.round(Number(product.totalCost) || 0),
+          saleMode,
+          productReservedByRequest: reserveProduct,
+          clientDocumentId,
+          clientName,
+          clientPhone,
+          estimatedPrice,
+          estimatedCommissionPercent: commissionPercent,
+          estimatedCommission,
+          status: 'Pendiente',
+          paymentStatus: '',
+          note: normalizeText(body.note).slice(0, 500),
+          requestedAt: new Date().toISOString(),
+        },
+      });
+
+      const sale = await strapi.db.query(SALE_UID).findOne({
+        where: { documentId: created.documentId },
+      });
+      await notifyAdminsRequest(sale, gestorName);
+
+      ctx.body = { data: mapSale(sale) };
+    } catch (error) {
+      if (reserveProduct) {
+        await strapi.db.query(PRODUCT_UID).updateMany({
+          where: { reservedForOrder: saleCode },
+          data: { reservedUntil: null, reservedForOrder: null },
+        });
+      }
+      throw error;
+    }
+  },
+
+  async mine(ctx) {
+    const user = await getAuthUser(ctx);
+    requireGestor(user);
+    const gestorDocumentId = userDocumentId(user);
+    const sales = await strapi.db.query(SALE_UID).findMany({
+      where: { gestorDocumentId },
+      orderBy: { requestedAt: 'desc' },
+      limit: 500,
+    });
+    const commissionPercent = await getCommissionPercent();
+    ctx.body = {
+      data: (sales || []).map((sale) => mapSale(sale)),
+      meta: { commissionPercent },
+    };
+  },
+
+  async list(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+    const status = normalizeText(ctx.query.status);
+    const gestorDocumentId = normalizeText(ctx.query.gestorDocumentId);
+    const where = {
+      ...(status ? { status } : {}),
+      ...(gestorDocumentId ? { gestorDocumentId } : {}),
+    };
+    const sales = await strapi.db.query(SALE_UID).findMany({
+      where,
+      orderBy: { requestedAt: 'desc' },
+      limit: 500,
+    });
+    const commissionPercent = await getCommissionPercent();
+    ctx.body = {
+      data: (sales || []).map((sale) => mapSale(sale, { admin: true })),
+      meta: { commissionPercent },
+    };
+  },
+
+  async cancelMine(ctx) {
+    const user = await getAuthUser(ctx);
+    requireGestor(user);
+    const documentId = normalizeText(ctx.params.documentId);
+    const sale = await strapi.db.query(SALE_UID).findOne({
+      where: { documentId },
+    });
+    if (!sale) ctx.throw(404, 'No se encontró la solicitud');
+    if (sale.gestorDocumentId !== userDocumentId(user)) {
+      ctx.throw(403, 'Esta solicitud no es tuya');
+    }
+    if (sale.status !== 'Pendiente') {
+      ctx.throw(400, 'Solo se puede cancelar una solicitud pendiente');
+    }
+    await releaseSaleReservation(sale);
+    const updated = await strapi.db.query(SALE_UID).update({
+      where: { documentId },
+      data: { status: 'Cancelada' },
+    });
+    ctx.body = { data: mapSale(updated) };
+  },
+
+  async reject(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const sale = await strapi.db.query(SALE_UID).findOne({
+      where: { documentId },
+    });
+    if (!sale) ctx.throw(404, 'No se encontró la solicitud');
+    if (sale.status !== 'Pendiente') {
+      ctx.throw(400, 'La solicitud ya fue procesada');
+    }
+    await releaseSaleReservation(sale);
+    const updated = await strapi.db.query(SALE_UID).update({
+      where: { documentId },
+      data: {
+        status: 'Rechazada',
+        rejectedAt: new Date().toISOString(),
+        rejectionReason: normalizeText(body.reason).slice(0, 300),
+      },
+    });
+    await notifyGestorUser(sale.gestorDocumentId, {
+      type: 'gestor_sale_rejected',
+      title: 'Solicitud de venta rechazada',
+      body: `Tu solicitud de "${sale.productName}" fue rechazada${
+        body.reason ? `: ${normalizeText(body.reason)}` : '.'
+      }`,
+      url: '/tienda-online?tab=gestor',
+      data: { saleDocumentId: sale.documentId, saleCode: sale.saleCode },
+      dedupeKey: `gestor-sale-rejected:${sale.documentId}`,
+    });
+    ctx.body = { data: mapSale(updated, { admin: true }) };
+  },
+
+  async close(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const sale = await strapi.db.query(SALE_UID).findOne({
+      where: { documentId },
+    });
+    if (!sale) ctx.throw(404, 'No se encontró la solicitud');
+    if (sale.status !== 'Pendiente') {
+      ctx.throw(400, 'La solicitud ya fue cerrada, rechazada o cancelada');
+    }
+
+    const finalSalePrice = Math.round(Number(body.finalSalePrice) || 0);
+    if (finalSalePrice <= 0) {
+      ctx.throw(400, 'Escribe un precio final de venta válido');
+    }
+
+    if (
+      body.commissionPercent === undefined ||
+      body.commissionPercent === null ||
+      body.commissionPercent === ''
+    ) {
+      ctx.throw(400, 'Confirma el porcentaje de comisión para esta venta');
+    }
+    const commissionPercent = Number(body.commissionPercent);
+    if (
+      !Number.isFinite(commissionPercent) ||
+      commissionPercent < 0 ||
+      commissionPercent > 100
+    ) {
+      ctx.throw(400, 'El porcentaje de comisión no es válido');
+    }
+    if (body.confirmedCommission !== true) {
+      ctx.throw(400, 'Confirma el porcentaje de comisión para esta venta');
+    }
+
+    const product = await strapi.db.query(PRODUCT_UID).findOne({
+      where: {
+        documentId: sale.productDocumentId,
+        publishedAt: { $notNull: true },
+      },
+      populate: ['productImage'],
+    });
+    if (!product) {
+      ctx.throw(404, 'No se encontró el producto de esta solicitud');
+    }
+    if (product.deliveredStatus === 'Vendido') {
+      ctx.throw(409, 'Este producto ya fue vendido');
+    }
+
+    let clientDocumentId = normalizeText(body.clientDocumentId || sale.clientDocumentId);
+    let clientName = normalizeText(body.clientName || sale.clientName);
+    let clientPhone = normalizeText(body.clientPhone || sale.clientPhone);
+
+    if (clientDocumentId) {
+      const client = await findUserByDocumentId(clientDocumentId);
+      if (client && roleType(client) === 'client') {
+        clientName =
+          clientName ||
+          normalizeText(client.clientName) ||
+          normalizeText(client.username) ||
+          'Cliente';
+        clientPhone = clientPhone || normalizeText(client.clientPhoneNumber);
+      } else {
+        clientDocumentId = '';
+      }
+    }
+
+    if (clientName.length < 2 && phoneDigits(clientPhone).length < 6) {
+      ctx.throw(400, 'Escribe el nombre o teléfono del cliente');
+    }
+    if (phoneDigits(clientPhone).length > 0 && phoneDigits(clientPhone).length < 6) {
+      ctx.throw(400, 'Escribe un teléfono de cliente válido');
+    }
+    if (clientName.length < 2) clientName = clientPhone;
+
+    const commissionAmount = commissionFor(finalSalePrice, commissionPercent);
+    if (commissionAmount > finalSalePrice) {
+      ctx.throw(400, 'La comisión no puede superar el precio final');
+    }
+
+    const totalCost = Math.round(Number(product.totalCost) || 0);
+    const now = new Date().toISOString();
+
+    await strapi.db.query(PRODUCT_UID).updateMany({
+      where: { documentId: sale.productDocumentId },
+      data: {
+        deliveredStatus: 'Vendido',
+        soldDate: now,
+        soldPrice: finalSalePrice,
+        soldToClient: clientPhone || clientName,
+        soldToClientName: clientName,
+        soldToClientDocumentId: clientDocumentId || '',
+        gainReal: finalSalePrice - totalCost,
+        reservedUntil: null,
+        reservedForOrder: null,
+        gestorDocumentId: sale.gestorDocumentId,
+        gestorName: sale.gestorName,
+        gestorPhone: sale.gestorPhone || '',
+        gestorSalePrice: finalSalePrice,
+        gestorProfit: commissionAmount,
+        gestorMinPrice: Math.max(0, finalSalePrice - commissionAmount),
+      },
+    });
+
+    const category = normalizeText(product.category);
+    if (finalSalePrice > 0 && category.toLowerCase() !== 'conjunto') {
+      await createCashMovement({
+        type: 'income',
+        amount: finalSalePrice,
+        motive: `Venta gestor-${category || 'Producto'}-${
+          sale.productName || ''
+        }`,
+        movementDate: now,
+      });
+    }
+
+    await strapi.db.query(SALE_UID).update({
+      where: { documentId },
+      data: {
+        status: 'Cerrada',
+        finalSalePrice,
+        commissionPercent,
+        commissionAmount,
+        paymentStatus: 'Por pagar',
+        closedAt: now,
+        closedByDocumentId: userDocumentId(user),
+        clientDocumentId: clientDocumentId || '',
+        clientName,
+        clientPhone,
+        productCost: totalCost,
+      },
+    });
+
+    const updated = await strapi.db.query(SALE_UID).findOne({
+      where: { documentId },
+    });
+    await notifyGestorUser(sale.gestorDocumentId, {
+      type: 'gestor_sale_closed',
+      title: 'Venta cerrada',
+      body: `Tu venta de "${sale.productName}" fue cerrada. Precio final: $${finalSalePrice}. Tu comisión: $${commissionAmount}.`,
+      url: '/tienda-online?tab=gestor',
+      data: {
+        saleDocumentId: sale.documentId,
+        saleCode: sale.saleCode,
+        commissionAmount,
+      },
+      dedupeKey: `gestor-sale-closed:${sale.documentId}`,
+    });
+
+    ctx.body = { data: mapSale(updated, { admin: true }) };
+  },
+};

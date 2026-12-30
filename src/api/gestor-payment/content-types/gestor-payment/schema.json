@@ -1,0 +1,66 @@
+{
+  "kind": "collectionType",
+  "collectionName": "gestor_payments",
+  "info": {
+    "singularName": "gestor-payment",
+    "pluralName": "gestor-payments",
+    "displayName": "Gestor Payment"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "paymentCode": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "gestorDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "gestorName": {
+      "type": "string"
+    },
+    "gestorPhone": {
+      "type": "string"
+    },
+    "origin": {
+      "type": "string",
+      "default": "solicitud"
+    },
+    "status": {
+      "type": "string",
+      "default": "Solicitada"
+    },
+    "amount": {
+      "type": "integer",
+      "default": 0
+    },
+    "items": {
+      "type": "json"
+    },
+    "method": {
+      "type": "string"
+    },
+    "note": {
+      "type": "text"
+    },
+    "monthKey": {
+      "type": "string"
+    },
+    "requestedAt": {
+      "type": "datetime"
+    },
+    "closedAt": {
+      "type": "datetime"
+    },
+    "closedByDocumentId": {
+      "type": "string"
+    },
+    "cashMovementDocumentId": {
+      "type": "string"
+    }
+  }
+}

@@ -86,6 +86,10 @@
     "messengerPhone": {
       "type": "string",
       "required": false
+    },
+    "gestorCommissionPercent": {
+      "type": "decimal",
+      "default": 5
     }
   }
 }

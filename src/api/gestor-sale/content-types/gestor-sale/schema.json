@@ -1,0 +1,124 @@
+{
+  "kind": "collectionType",
+  "collectionName": "gestor_sales",
+  "info": {
+    "singularName": "gestor-sale",
+    "pluralName": "gestor-sales",
+    "displayName": "Gestor Sale"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "saleCode": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "gestorDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "gestorName": {
+      "type": "string"
+    },
+    "gestorPhone": {
+      "type": "string"
+    },
+    "productDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "productName": {
+      "type": "string",
+      "required": true
+    },
+    "productCategory": {
+      "type": "string"
+    },
+    "productCondition": {
+      "type": "string"
+    },
+    "productImage": {
+      "type": "string"
+    },
+    "productStatus": {
+      "type": "string"
+    },
+    "productCost": {
+      "type": "integer",
+      "default": 0
+    },
+    "saleMode": {
+      "type": "string",
+      "default": "sin_producto"
+    },
+    "productReservedByRequest": {
+      "type": "boolean",
+      "default": false
+    },
+    "clientDocumentId": {
+      "type": "string"
+    },
+    "clientName": {
+      "type": "string"
+    },
+    "clientPhone": {
+      "type": "string"
+    },
+    "estimatedPrice": {
+      "type": "integer",
+      "default": 0
+    },
+    "estimatedCommissionPercent": {
+      "type": "decimal",
+      "default": 5
+    },
+    "estimatedCommission": {
+      "type": "integer",
+      "default": 0
+    },
+    "finalSalePrice": {
+      "type": "integer",
+      "default": 0
+    },
+    "commissionPercent": {
+      "type": "decimal",
+      "default": 0
+    },
+    "commissionAmount": {
+      "type": "integer",
+      "default": 0
+    },
+    "status": {
+      "type": "string",
+      "default": "Pendiente"
+    },
+    "paymentStatus": {
+      "type": "string",
+      "default": ""
+    },
+    "paymentDocumentId": {
+      "type": "string"
+    },
+    "note": {
+      "type": "text"
+    },
+    "requestedAt": {
+      "type": "datetime"
+    },
+    "closedAt": {
+      "type": "datetime"
+    },
+    "closedByDocumentId": {
+      "type": "string"
+    },
+    "rejectedAt": {
+      "type": "datetime"
+    },
+    "rejectionReason": {
+      "type": "string"
+    }
+  }
+}

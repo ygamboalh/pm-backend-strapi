@@ -676,6 +676,8 @@ export interface ApiConfigurationConfiguration
     gainPercentForBusiness: Schema.Attribute.Integer &
       Schema.Attribute.Required;
     generalMessage: Schema.Attribute.String;
+    gestorCommissionPercent: Schema.Attribute.Decimal &
+      Schema.Attribute.DefaultTo<5>;
     localDeliveryTax: Schema.Attribute.Integer & Schema.Attribute.Required;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localFarDeliveryTax: Schema.Attribute.Integer & Schema.Attribute.Required;
@@ -789,6 +791,115 @@ export interface ApiEncargoEncargo extends Struct.CollectionTypeSchema {
     shopping: Schema.Attribute.Relation<'manyToOne', 'api::shopping.shopping'>;
     shoppingId: Schema.Attribute.Integer & Schema.Attribute.Required;
     shopPrice: Schema.Attribute.Decimal & Schema.Attribute.Required;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiGestorPaymentGestorPayment
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'gestor_payments';
+  info: {
+    displayName: 'Gestor Payment';
+    pluralName: 'gestor-payments';
+    singularName: 'gestor-payment';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    amount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    cashMovementDocumentId: Schema.Attribute.String;
+    closedAt: Schema.Attribute.DateTime;
+    closedByDocumentId: Schema.Attribute.String;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    gestorDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    gestorName: Schema.Attribute.String;
+    gestorPhone: Schema.Attribute.String;
+    items: Schema.Attribute.JSON;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::gestor-payment.gestor-payment'
+    > &
+      Schema.Attribute.Private;
+    method: Schema.Attribute.String;
+    monthKey: Schema.Attribute.String;
+    note: Schema.Attribute.Text;
+    origin: Schema.Attribute.String & Schema.Attribute.DefaultTo<'solicitud'>;
+    paymentCode: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    publishedAt: Schema.Attribute.DateTime;
+    requestedAt: Schema.Attribute.DateTime;
+    status: Schema.Attribute.String & Schema.Attribute.DefaultTo<'Solicitada'>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiGestorSaleGestorSale extends Struct.CollectionTypeSchema {
+  collectionName: 'gestor_sales';
+  info: {
+    displayName: 'Gestor Sale';
+    pluralName: 'gestor-sales';
+    singularName: 'gestor-sale';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    clientDocumentId: Schema.Attribute.String;
+    clientName: Schema.Attribute.String;
+    clientPhone: Schema.Attribute.String;
+    closedAt: Schema.Attribute.DateTime;
+    closedByDocumentId: Schema.Attribute.String;
+    commissionAmount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    commissionPercent: Schema.Attribute.Decimal & Schema.Attribute.DefaultTo<0>;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    estimatedCommission: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
+    estimatedCommissionPercent: Schema.Attribute.Decimal &
+      Schema.Attribute.DefaultTo<5>;
+    estimatedPrice: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    finalSalePrice: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    gestorDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    gestorName: Schema.Attribute.String;
+    gestorPhone: Schema.Attribute.String;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::gestor-sale.gestor-sale'
+    > &
+      Schema.Attribute.Private;
+    note: Schema.Attribute.Text;
+    paymentDocumentId: Schema.Attribute.String;
+    paymentStatus: Schema.Attribute.String & Schema.Attribute.DefaultTo<''>;
+    productCategory: Schema.Attribute.String;
+    productCondition: Schema.Attribute.String;
+    productCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    productDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    productImage: Schema.Attribute.String;
+    productName: Schema.Attribute.String & Schema.Attribute.Required;
+    productReservedByRequest: Schema.Attribute.Boolean &
+      Schema.Attribute.DefaultTo<false>;
+    productStatus: Schema.Attribute.String;
+    publishedAt: Schema.Attribute.DateTime;
+    rejectedAt: Schema.Attribute.DateTime;
+    rejectionReason: Schema.Attribute.String;
+    requestedAt: Schema.Attribute.DateTime;
+    saleCode: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    saleMode: Schema.Attribute.String &
+      Schema.Attribute.DefaultTo<'sin_producto'>;
+    status: Schema.Attribute.String & Schema.Attribute.DefaultTo<'Pendiente'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1793,6 +1904,8 @@ declare module '@strapi/strapi' {
       'api::configuration.configuration': ApiConfigurationConfiguration;
       'api::encargar.encargar': ApiEncargarEncargar;
       'api::encargo.encargo': ApiEncargoEncargo;
+      'api::gestor-payment.gestor-payment': ApiGestorPaymentGestorPayment;
+      'api::gestor-sale.gestor-sale': ApiGestorSaleGestorSale;
       'api::global.global': ApiGlobalGlobal;
       'api::monthly-report.monthly-report': ApiMonthlyReportMonthlyReport;
       'api::notification.notification': ApiNotificationNotification;

@@ -513,6 +513,30 @@ module.exports = {
     );
     await grantPermissions(
       strapi,
+      'api::gestor-sale.gestor-sale',
+      ['getSettings', 'list', 'close', 'reject'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::gestor-sale.gestor-sale',
+      ['getSettings', 'mine', 'create', 'cancelMine'],
+      'gestor',
+    );
+    await grantPermissions(
+      strapi,
+      'api::gestor-payment.gestor-payment',
+      ['list', 'close', 'cancel', 'monthly'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::gestor-payment.gestor-payment',
+      ['mine', 'createRequest', 'cancel'],
+      'gestor',
+    );
+    await grantPermissions(
+      strapi,
       'api::product.product',
       ['gestorAdminList', 'registerGestorSale', 'gestorRelease'],
       'authenticated',
