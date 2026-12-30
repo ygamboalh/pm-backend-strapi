@@ -543,6 +543,192 @@ async function findOrder(documentId) {
   });
 }
 
+async function collectOrderUnitIds(order) {
+  const items = normalizeItems(order.items);
+  const ids = new Set();
+
+  for (const item of items) {
+    if (item.agotado) continue;
+    const units =
+      Array.isArray(item.unitIds) && item.unitIds.length > 0
+        ? item.unitIds
+        : item.productDocumentId
+          ? [item.productDocumentId]
+          : [];
+    for (const unitId of units) {
+      const value = normalizeText(unitId);
+      if (value) ids.add(value);
+    }
+  }
+
+  if (items.length === 0 && order.productDocumentId) {
+    const value = normalizeText(order.productDocumentId);
+    if (value) ids.add(value);
+  }
+
+  return [...ids];
+}
+
+async function removeOrderCashMovements(order) {
+  const deliveredTime = order.deliveredAt
+    ? new Date(order.deliveredAt).getTime()
+    : NaN;
+  if (!Number.isFinite(deliveredTime)) return;
+
+  const items = normalizeItems(order.items);
+  const motives = new Set();
+
+  if (items.length > 0) {
+    for (const item of items) {
+      if (item.agotado) continue;
+      if (normalizeText(item.productCategory).toLowerCase() === 'conjunto') {
+        continue;
+      }
+      motives.add(
+        `Venta-${item.productCategory || 'Producto'}-${item.productName || ''}`,
+      );
+    }
+  } else if (
+    normalizeText(order.productCategory).toLowerCase() !== 'conjunto'
+  ) {
+    motives.add(
+      `Venta-${order.productCategory || 'Producto'}-${order.productName || ''}`,
+    );
+  }
+
+  if (motives.size === 0) return;
+
+  const cashQuery = strapi.db.query('api::cash.cash');
+  const movements = await cashQuery.findMany({
+    orderBy: { movementDate: 'asc' },
+    limit: 10000,
+  });
+
+  const toDelete = (movements || []).filter((movement) => {
+    const time = new Date(movement.movementDate).getTime();
+    if (!Number.isFinite(time)) return false;
+    if (time < deliveredTime - 10000 || time > deliveredTime + 2000) {
+      return false;
+    }
+    const motive = normalizeText(movement.motivoGanancia);
+    return motive.startsWith('Venta-') && motives.has(motive);
+  });
+
+  if (toDelete.length === 0) return;
+
+  for (const movement of toDelete) {
+    await cashQuery.delete({ where: { id: movement.id } });
+  }
+
+  const remaining = await cashQuery.findMany({
+    orderBy: { movementDate: 'asc' },
+    limit: 10000,
+  });
+  const first = remaining?.[0];
+  let balance = first
+    ? (Number(first.resto) || 0) -
+      ((Number(first.ganancia) || 0) - (Number(first.gasto) || 0))
+    : 0;
+
+  for (const movement of remaining || []) {
+    balance += (Number(movement.ganancia) || 0) - (Number(movement.gasto) || 0);
+    if (Number(movement.resto) !== balance) {
+      await cashQuery.update({
+        where: { id: movement.id },
+        data: { resto: balance },
+      });
+    }
+  }
+}
+
+async function reverseOrderLoyalty(order) {
+  const user = await strapi.db.query(USER_UID).findOne({
+    where: { documentId: order.clientDocumentId },
+  });
+  if (!user) return;
+
+  const points = Math.max(0, Number(order.pointsEarned) || 0);
+  const totalPurchases = Math.max(
+    0,
+    (Number(user.clientTotalPurchases) || 0) - 1,
+  );
+  const data = {
+    clientTotalPurchases: totalPurchases,
+    earnedPoints: Math.max(0, (Number(user.earnedPoints) || 0) - points),
+  };
+
+  if (totalPurchases === 0) {
+    data.clientCategory = 'Registrado';
+    data.firstDiscount = 3;
+    data.bronceDiscount = 0;
+    data.silverDiscount = 0;
+    data.goldDiscount = 0;
+  } else {
+    const label = normalizeText(order.discountLabel).toLowerCase();
+    if (label.includes('primera compra')) {
+      data.firstDiscount = Math.max(Number(user.firstDiscount) || 0, 3);
+    }
+    if (label.includes('bronce')) {
+      data.bronceDiscount = Math.max(Number(user.bronceDiscount) || 0, 2);
+    }
+    if (label.includes('plata')) {
+      data.silverDiscount = Math.max(Number(user.silverDiscount) || 0, 5);
+    }
+    if (label.includes('oro')) {
+      data.goldDiscount = Math.max(Number(user.goldDiscount) || 0, 10);
+    }
+  }
+
+  await strapi.db.query(USER_UID).update({
+    where: { id: user.id },
+    data,
+  });
+
+  const referalCode = normalizeText(user.referalCode);
+  if (referalCode && points > 0) {
+    const referrer = await strapi.db.query(USER_UID).findOne({
+      where: { givenReferalCode: referalCode },
+    });
+    if (referrer && referrer.id !== user.id) {
+      await strapi.db.query(USER_UID).update({
+        where: { id: referrer.id },
+        data: {
+          earnedPoints: Math.max(
+            0,
+            (Number(referrer.earnedPoints) || 0) - points,
+          ),
+        },
+      });
+    }
+  }
+}
+
+async function reverseDeliveredOrder(order) {
+  const unitIds = await collectOrderUnitIds(order);
+  if (unitIds.length > 0) {
+    await strapi.db.query(PRODUCT_UID).updateMany({
+      where: {
+        documentId: { $in: unitIds },
+        deliveredStatus: 'Vendido',
+      },
+      data: {
+        deliveredStatus: 'Recibido',
+        soldDate: null,
+        soldPrice: 0,
+        soldToClient: null,
+        soldToClientName: null,
+        soldToClientDocumentId: null,
+        gainReal: 0,
+        reservedUntil: null,
+        reservedForOrder: null,
+      },
+    });
+  }
+
+  await removeOrderCashMovements(order);
+  await reverseOrderLoyalty(order);
+}
+
 function mapMessengerUser(user) {
   return {
     id: user.documentId || String(user.id),
@@ -1146,6 +1332,33 @@ module.exports = {
         userRole: roleType(user),
       },
     };
+  },
+
+  async deleteOrder(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+      populate: ['productImage'],
+    });
+
+    if (!order) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    await releaseProductReservation(order);
+
+    if (order.status === 'Entregada') {
+      await reverseDeliveredOrder(order);
+    }
+
+    await strapi.db.query(ORDER_UID).delete({
+      where: { documentId },
+    });
+
+    ctx.body = { data: { ok: true, documentId } };
   },
 
   async updateStatus(ctx) {

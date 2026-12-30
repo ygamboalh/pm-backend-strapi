@@ -110,5 +110,14 @@ module.exports = {
         middlewares: [],
       },
     },
+    {
+      method: 'DELETE',
+      path: '/orders/:documentId',
+      handler: 'order.deleteOrder',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
   ],
 };
