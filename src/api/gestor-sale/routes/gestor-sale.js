@@ -44,5 +44,11 @@ module.exports = {
       handler: 'gestor-sale.reject',
       config: { policies: [], middlewares: [] },
     },
+    {
+      method: 'DELETE',
+      path: '/gestor-sales/:documentId',
+      handler: 'gestor-sale.remove',
+      config: { policies: [], middlewares: [] },
+    },
   ],
 };

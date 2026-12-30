@@ -164,6 +164,111 @@ async function releaseSaleReservation(sale) {
   });
 }
 
+async function removeSaleCashIncome(sale) {
+  if (!sale?.closedAt) return;
+  const targetTime = new Date(sale.closedAt).getTime();
+  if (!Number.isFinite(targetTime)) return;
+
+  const category = normalizeText(sale.productCategory);
+  if (category.toLowerCase() === 'conjunto') return;
+  const expectedMotive = `Venta gestor-${category || 'Producto'}-${
+    sale.productName || ''
+  }`;
+  const cashQuery = strapi.db.query('api::cash.cash');
+  const movements =
+    (await cashQuery.findMany({
+      orderBy: { movementDate: 'asc' },
+      limit: 20000,
+    })) || [];
+  const toDelete = movements.filter((movement) => {
+    if (movement.motivoGanancia !== expectedMotive) return false;
+    const time = new Date(movement.movementDate).getTime();
+    return Number.isFinite(time) && Math.abs(time - targetTime) <= 1000;
+  });
+  if (toDelete.length === 0) return;
+
+  for (const movement of toDelete) {
+    await cashQuery.delete({ where: { id: movement.id } });
+  }
+
+  const remaining =
+    (await cashQuery.findMany({
+      orderBy: { movementDate: 'asc' },
+      limit: 20000,
+    })) || [];
+  const first = remaining[0];
+  let balance = first
+    ? (Number(first.resto) || 0) -
+      ((Number(first.ganancia) || 0) - (Number(first.gasto) || 0))
+    : 0;
+  for (const movement of remaining) {
+    balance += (Number(movement.ganancia) || 0) - (Number(movement.gasto) || 0);
+    if (Number(movement.resto) !== balance) {
+      await cashQuery.update({
+        where: { id: movement.id },
+        data: { resto: balance },
+      });
+    }
+  }
+}
+
+async function restoreSaleProduct(sale) {
+  if (sale.status !== 'Cerrada') return;
+  const targetTime = sale.closedAt ? new Date(sale.closedAt).getTime() : NaN;
+  const product = await strapi.db.query(PRODUCT_UID).findOne({
+    where: {
+      documentId: sale.productDocumentId,
+      publishedAt: { $notNull: true },
+    },
+  });
+  if (!product) return;
+  if (product.deliveredStatus !== 'Vendido') return;
+
+  const soldTime = product.soldDate
+    ? new Date(product.soldDate).getTime()
+    : NaN;
+  if (
+    Number.isFinite(targetTime) &&
+    Number.isFinite(soldTime) &&
+    Math.abs(soldTime - targetTime) > 5000
+  ) {
+    const error = new Error(
+      'No se puede eliminar: el producto tiene una venta posterior',
+    );
+    error.status = 409;
+    throw error;
+  }
+
+  const returnToStock =
+    Boolean(sale.productReservedByRequest) || sale.saleMode === 'sin_producto';
+
+  await strapi.db.query(PRODUCT_UID).updateMany({
+    where: { documentId: sale.productDocumentId },
+    data: {
+      deliveredStatus: 'Recibido',
+      soldDate: null,
+      soldPrice: 0,
+      soldToClient: null,
+      soldToClientName: null,
+      soldToClientDocumentId: null,
+      gainReal: 0,
+      reservedUntil: null,
+      reservedForOrder: null,
+      gestorSalePrice: 0,
+      gestorProfit: 0,
+      gestorMinPrice: 0,
+      ...(returnToStock
+        ? {
+            gestorDocumentId: '',
+            gestorName: '',
+            gestorPhone: '',
+            takenByVendor: 'En stock',
+          }
+        : {}),
+    },
+  });
+}
+
 async function notifyGestorUser(gestorDocumentId, payload) {
   const user = await findUserByDocumentId(gestorDocumentId);
   if (!user?.id) return;
@@ -435,6 +540,36 @@ module.exports = {
       data: { status: 'Cancelada' },
     });
     ctx.body = { data: mapSale(updated, { ctx }) };
+  },
+
+  async remove(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+    const documentId = normalizeText(ctx.params.documentId);
+    const sale = await strapi.db.query(SALE_UID).findOne({
+      where: { documentId },
+    });
+    if (!sale) ctx.throw(404, 'No se encontró la solicitud');
+
+    if (
+      sale.status === 'Cerrada' &&
+      ['Solicitada', 'Pagada'].includes(sale.paymentStatus)
+    ) {
+      ctx.throw(
+        400,
+        'No se puede eliminar una venta con pago solicitado o pagado',
+      );
+    }
+
+    if (sale.status === 'Cerrada') {
+      await restoreSaleProduct(sale);
+      await removeSaleCashIncome(sale);
+    } else {
+      await releaseSaleReservation(sale);
+    }
+
+    await strapi.db.query(SALE_UID).delete({ where: { documentId } });
+    ctx.body = { data: { ok: true, documentId } };
   },
 
   async reject(ctx) {
