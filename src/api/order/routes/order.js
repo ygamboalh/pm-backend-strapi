@@ -120,6 +120,15 @@ module.exports = {
       },
     },
     {
+      method: 'PUT',
+      path: '/orders/:documentId/close-sale',
+      handler: 'order.closeSale',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
       method: 'DELETE',
       path: '/orders/:documentId',
       handler: 'order.deleteOrder',

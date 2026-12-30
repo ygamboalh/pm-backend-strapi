@@ -991,6 +991,9 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     productPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
     publishedAt: Schema.Attribute.DateTime;
     reservationExpiresAt: Schema.Attribute.DateTime;
+    saleClosed: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    saleClosedAt: Schema.Attribute.DateTime;
+    saleClosedByDocumentId: Schema.Attribute.String;
     status: Schema.Attribute.String & Schema.Attribute.Required;
     total: Schema.Attribute.Integer;
     updatedAt: Schema.Attribute.DateTime;

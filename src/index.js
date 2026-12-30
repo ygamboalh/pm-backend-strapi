@@ -194,6 +194,173 @@ async function repairSoldReservations(strapi) {
   }
 }
 
+function normalizeOrderItems(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+async function backfillOrderSaleClosed(strapi) {
+  try {
+    const store = strapi.store({
+      type: 'core',
+      name: 'pm-order-sale-closed',
+    });
+    const migrated = await store.get({ key: 'backfill-v1' });
+    if (migrated) return;
+
+    const orders = await strapi.db.query('api::order.order').findMany({
+      where: { status: 'Entregada' },
+      limit: 5000,
+    });
+
+    if (!orders?.length) {
+      await store.set({ key: 'backfill-v1', value: true });
+      return;
+    }
+
+    const cashRows =
+      (await strapi.db.query('api::cash.cash').findMany({
+        orderBy: { movementDate: 'asc' },
+        limit: 20000,
+      })) || [];
+    const soldProducts =
+      (await strapi.db.query('api::product.product').findMany({
+        where: { deliveredStatus: 'Vendido' },
+        select: ['documentId', 'deliveredStatus', 'soldDate', 'soldToClient'],
+        limit: 10000,
+      })) || [];
+    const soldByDocumentId = new Map();
+    for (const product of soldProducts) {
+      if (product.documentId && !soldByDocumentId.has(product.documentId)) {
+        soldByDocumentId.set(product.documentId, product);
+      }
+    }
+
+    let closedCount = 0;
+
+    for (const order of orders) {
+      if (order.saleClosed) continue;
+
+      const items = normalizeOrderItems(order.items);
+      const motives = new Set();
+      const unitIds = new Set();
+
+      if (items.length > 0) {
+        for (const item of items) {
+          if (item?.agotado) continue;
+          if (
+            String(item?.productCategory || '')
+              .trim()
+              .toLowerCase() !== 'conjunto'
+          ) {
+            motives.add(
+              `Venta-${item?.productCategory || 'Producto'}-${
+                item?.productName || ''
+              }`,
+            );
+          }
+          const units =
+            Array.isArray(item?.unitIds) && item.unitIds.length > 0
+              ? item.unitIds
+              : item?.productDocumentId
+                ? [item.productDocumentId]
+                : [];
+          for (const unitId of units) {
+            if (unitId) unitIds.add(String(unitId));
+          }
+        }
+      } else if (order.productDocumentId) {
+        if (
+          String(order.productCategory || '')
+            .trim()
+            .toLowerCase() !== 'conjunto'
+        ) {
+          motives.add(
+            `Venta-${order.productCategory || 'Producto'}-${
+              order.productName || ''
+            }`,
+          );
+        }
+        unitIds.add(String(order.productDocumentId));
+      }
+
+      const deliveredTime = order.deliveredAt
+        ? new Date(order.deliveredAt).getTime()
+        : NaN;
+      let hasSale = Number(order.pointsEarned) > 0;
+
+      if (!hasSale && Number.isFinite(deliveredTime) && motives.size > 0) {
+        hasSale = cashRows.some((movement) => {
+          const time = new Date(movement.movementDate).getTime();
+          if (!Number.isFinite(time)) return false;
+          if (time < deliveredTime - 10000 || time > deliveredTime + 2000) {
+            return false;
+          }
+          const motive = String(movement.motivoGanancia || '').trim();
+          return motive.startsWith('Venta-') && motives.has(motive);
+        });
+      }
+
+      if (!hasSale && Number.isFinite(deliveredTime)) {
+        for (const unitId of unitIds) {
+          const product = soldByDocumentId.get(unitId);
+          if (!product) continue;
+          const soldTime = product.soldDate
+            ? new Date(product.soldDate).getTime()
+            : NaN;
+          if (
+            Number.isFinite(soldTime) &&
+            Math.abs(soldTime - deliveredTime) <= 30000
+          ) {
+            hasSale = true;
+            break;
+          }
+          if (
+            Number.isFinite(soldTime) &&
+            String(product.soldToClient || '') ===
+              String(order.clientPhoneNumber || '') &&
+            Math.abs(soldTime - deliveredTime) <= 300000
+          ) {
+            hasSale = true;
+            break;
+          }
+        }
+      }
+
+      if (hasSale) {
+        await strapi.db.query('api::order.order').update({
+          where: { id: order.id },
+          data: {
+            saleClosed: true,
+            saleClosedAt:
+              order.deliveredAt ||
+              order.updatedAt ||
+              new Date().toISOString(),
+          },
+        });
+        closedCount += 1;
+      }
+    }
+
+    await store.set({ key: 'backfill-v1', value: true });
+    strapi.log.info(
+      `Migración venta cerrada: ${closedCount} pedidos entregados marcados como venta registrada.`,
+    );
+  } catch (error) {
+    strapi.log.error(
+      `No se pudo migrar el estado de venta de pedidos entregados: ${error.message}`,
+    );
+  }
+}
+
 module.exports = {
   /**
    * An asynchronous register function that runs before
@@ -215,6 +382,7 @@ module.exports = {
     await backfillPublicCodes(strapi);
     await backfillProductPurchaseFlags(strapi);
     await repairSoldReservations(strapi);
+    await backfillOrderSaleClosed(strapi);
 
     await grantPermissions(strapi, 'api::cash.cash', [
       'find',
@@ -333,6 +501,7 @@ module.exports = {
         'updateMessengerPayment',
         'deleteOrder',
         'createManual',
+        'closeSale',
       ],
       'authenticated',
     );

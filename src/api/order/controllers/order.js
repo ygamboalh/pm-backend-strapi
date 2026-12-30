@@ -190,6 +190,9 @@ function mapOrder(order, options = {}) {
     messengerPaid: Boolean(order.messengerPaid),
     messengerPaidAt: order.messengerPaidAt || null,
     deliveredByDocumentId: order.deliveredByDocumentId || '',
+    saleClosed: Boolean(order.saleClosed),
+    saleClosedAt: order.saleClosedAt || null,
+    saleClosedByDocumentId: order.saleClosedByDocumentId || '',
   };
 
   if (options.includeMessengerFee) {
@@ -748,7 +751,7 @@ function mapMessengerUser(user) {
   };
 }
 
-async function deliverOrder(order, options = {}) {
+async function registerOrderSale(order) {
   const items = normalizeItems(order.items);
 
   if (items.length > 0) {
@@ -757,12 +760,31 @@ async function deliverOrder(order, options = {}) {
     await registerDeliveredSale(order);
   }
 
+  return applyLoyaltyOnDelivery(order);
+}
+
+async function holdOrderReservation(order, until) {
+  if (!order?.orderCode) return;
+
+  await strapi.db.query(PRODUCT_UID).updateMany({
+    where: { reservedForOrder: order.orderCode },
+    data: { reservedUntil: until },
+  });
+}
+
+async function deliverOrder(order, options = {}) {
+  const closeSale = options.closeSale !== false;
+  const pointsEarned = closeSale ? await registerOrderSale(order) : 0;
   const now = new Date().toISOString();
-  const pointsEarned = await applyLoyaltyOnDelivery(order);
   const data = {
     status: 'Entregada',
     deliveredAt: now,
     pointsEarned,
+    saleClosed: closeSale,
+    saleClosedAt: closeSale ? now : null,
+    saleClosedByDocumentId: closeSale
+      ? options.saleClosedByDocumentId || ''
+      : '',
   };
 
   if (options.deliveredByDocumentId) {
@@ -773,6 +795,13 @@ async function deliverOrder(order, options = {}) {
     where: { documentId: order.documentId },
     data,
   });
+
+  if (!closeSale) {
+    const holdUntil = new Date(
+      Date.now() + 7 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    await holdOrderReservation(order, holdUntil);
+  }
 
   const updatedOrder = await findOrder(order.documentId);
   await notifyOrderStatus(updatedOrder, 'Entregada');
@@ -1705,7 +1734,7 @@ module.exports = {
 
     await releaseProductReservation(order);
 
-    if (order.status === 'Entregada') {
+    if (order.status === 'Entregada' && order.saleClosed) {
       await reverseDeliveredOrder(order);
     }
 
@@ -1714,6 +1743,50 @@ module.exports = {
     });
 
     ctx.body = { data: { ok: true, documentId } };
+  },
+
+  async closeSale(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+      populate: ['productImage'],
+    });
+
+    if (!order) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    if (order.status !== 'Entregada') {
+      ctx.throw(
+        400,
+        'Solo se puede registrar la venta de un pedido entregado',
+      );
+    }
+
+    if (order.saleClosed) {
+      ctx.throw(400, 'La venta de este pedido ya está registrada');
+    }
+
+    const pointsEarned = await registerOrderSale(order);
+    const now = new Date().toISOString();
+
+    await strapi.db.query(ORDER_UID).update({
+      where: { documentId },
+      data: {
+        saleClosed: true,
+        saleClosedAt: now,
+        saleClosedByDocumentId: user.documentId || String(user.id),
+        pointsEarned,
+      },
+    });
+
+    const updatedOrder = await findOrder(documentId);
+    ctx.body = {
+      data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+    };
   },
 
   async updateStatus(ctx) {
@@ -1790,7 +1863,9 @@ module.exports = {
     }
 
     if (status === 'Entregada') {
-      const updatedOrder = await deliverOrder(order);
+      const updatedOrder = await deliverOrder(order, {
+        saleClosedByDocumentId: user.documentId || String(user.id),
+      });
       ctx.body = {
         data: mapOrder(updatedOrder, { includeMessengerFee: true }),
       };
@@ -1898,6 +1973,7 @@ module.exports = {
 
     const updatedOrder = await deliverOrder(order, {
       deliveredByDocumentId: messengerDocumentId,
+      closeSale: false,
     });
 
     ctx.body = {
