@@ -295,6 +295,51 @@ function toNumberInRange(value, fallback, max) {
   return Math.min(max, Math.max(0, Math.round(number)));
 }
 
+function roleTypeOf(user) {
+  return typeof user?.role === 'string' ? user.role : user?.role?.type || '';
+}
+
+async function requireAdminUser(ctx) {
+  if (!ctx.state.user) {
+    ctx.throw(401, 'Inicia sesión para continuar');
+  }
+
+  const actor = await strapi.db.query(USER_UID).findOne({
+    where: { id: ctx.state.user.id },
+    populate: ['role'],
+  });
+
+  if (!actor) {
+    ctx.throw(404, 'No se encontró tu cuenta');
+  }
+
+  if (!['authenticated', 'admin'].includes(roleTypeOf(actor))) {
+    ctx.throw(403, 'Solo administradores');
+  }
+
+  return actor;
+}
+
+function mapStaffUser(user, fallbackRole = '') {
+  return {
+    id: user.documentId || String(user.id),
+    documentId: user.documentId || String(user.id),
+    username: user.username || '',
+    name:
+      normalizeText(user.clientName) ||
+      normalizeText(user.username) ||
+      normalizeText(user.email) ||
+      'Usuario',
+    email: user.email || '',
+    phone: user.clientPhoneNumber || '',
+    role: roleTypeOf(user) || fallbackRole,
+    blocked: Boolean(user.blocked),
+    confirmed: Boolean(user.confirmed),
+    createdAt: user.createdAt || null,
+    registerDate: user.registerDate || user.createdAt || null,
+  };
+}
+
 module.exports = {
   async find(ctx) {
     const [users, orders, encargos] = await Promise.all([
@@ -1031,6 +1076,277 @@ module.exports = {
         confirmed: Boolean(updated.confirmed),
       },
     };
+  },
+
+  async createStaff(ctx) {
+    await requireAdminUser(ctx);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const roleType = normalizeText(body.role).toLowerCase();
+    const name = normalizeText(body.name);
+    const email = normalizeText(body.email).toLowerCase();
+    const phone = normalizeText(body.phone);
+    const password = String(body.password ?? '');
+
+    if (!['mensajero', 'gestor'].includes(roleType)) {
+      ctx.throw(400, 'Rol no válido');
+    }
+
+    if (name.length < 2) {
+      ctx.throw(400, 'Escribe el nombre completo');
+    }
+
+    if (!EMAIL_PATTERN.test(email)) {
+      ctx.throw(400, 'Escribe un correo válido');
+    }
+
+    if (phoneDigits(phone).length < 6) {
+      ctx.throw(400, 'Escribe un teléfono válido');
+    }
+
+    if (password.length < 6) {
+      ctx.throw(400, 'La contraseña debe tener al menos 6 caracteres');
+    }
+
+    const duplicate = await strapi.db
+      .query(USER_UID)
+      .findOne({ where: { email } });
+    if (duplicate) {
+      ctx.throw(400, 'Ya existe una cuenta con ese correo');
+    }
+
+    const role = await strapi.db
+      .query('plugin::users-permissions.role')
+      .findOne({ where: { type: roleType } });
+    if (!role) {
+      ctx.throw(500, `No se encontró el rol ${roleType}`);
+    }
+
+    const username = await uniqueUsername(name);
+    const created = await strapi
+      .plugin('users-permissions')
+      .service('user')
+      .add({
+        username,
+        email,
+        password,
+        provider: 'local',
+        confirmed: true,
+        blocked: Boolean(body.blocked),
+        role: role.id,
+        clientCategory: roleType === 'gestor' ? 'Gestor' : 'Mensajero',
+        clientName: name,
+        clientPhoneNumber: phone,
+        clientTotalPurchases: 0,
+        registerDate: new Date().toISOString(),
+        firstDiscount: 0,
+        bronceDiscount: 0,
+        silverDiscount: 0,
+        goldDiscount: 0,
+        earnedPoints: 0,
+      });
+
+    const saved = await strapi.db.query(USER_UID).findOne({
+      where: { id: created.id },
+      populate: ['role'],
+    });
+
+    ctx.body = { data: mapStaffUser(saved || created, roleType) };
+  },
+
+  async updateStaff(ctx) {
+    await requireAdminUser(ctx);
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+
+    const current = await strapi.db.query(USER_UID).findOne({
+      where: { documentId },
+      populate: ['role'],
+    });
+
+    if (!current) {
+      ctx.throw(404, 'No se encontró el usuario');
+    }
+
+    const currentRole = roleTypeOf(current);
+    if (!['mensajero', 'gestor'].includes(currentRole)) {
+      ctx.throw(403, 'Solo se pueden editar mensajeros y gestores');
+    }
+
+    const name = normalizeText(
+      body.name !== undefined ? body.name : current.clientName,
+    );
+    const email = normalizeText(
+      body.email !== undefined ? body.email : current.email,
+    ).toLowerCase();
+    const phone = normalizeText(
+      body.phone !== undefined ? body.phone : current.clientPhoneNumber,
+    );
+
+    if (name.length < 2) {
+      ctx.throw(400, 'Escribe el nombre completo');
+    }
+
+    if (!EMAIL_PATTERN.test(email)) {
+      ctx.throw(400, 'Escribe un correo válido');
+    }
+
+    if (phoneDigits(phone).length < 6) {
+      ctx.throw(400, 'Escribe un teléfono válido');
+    }
+
+    if (email !== normalizeText(current.email).toLowerCase()) {
+      const duplicate = await strapi.db
+        .query(USER_UID)
+        .findOne({ where: { email } });
+      if (duplicate && duplicate.id !== current.id) {
+        ctx.throw(400, 'Ya existe una cuenta con ese correo');
+      }
+    }
+
+    const data = {
+      clientName: name,
+      email,
+      clientPhoneNumber: phone,
+    };
+
+    if (body.blocked !== undefined) {
+      data.blocked = Boolean(body.blocked);
+    }
+
+    if (body.confirmed !== undefined) {
+      data.confirmed = Boolean(body.confirmed);
+    }
+
+    if (body.password !== undefined && String(body.password).length > 0) {
+      const password = String(body.password);
+      if (password.length < 6) {
+        ctx.throw(400, 'La contraseña debe tener al menos 6 caracteres');
+      }
+      data.password = password;
+    }
+
+    const updated = await strapi
+      .plugin('users-permissions')
+      .service('user')
+      .edit(current.id, data);
+
+    const saved = await strapi.db.query(USER_UID).findOne({
+      where: { id: current.id },
+      populate: ['role'],
+    });
+
+    ctx.body = { data: mapStaffUser(saved || updated || current, currentRole) };
+  },
+
+  async listGestorClients(ctx) {
+    if (!ctx.state.user) {
+      ctx.throw(401, 'Inicia sesión para continuar');
+    }
+
+    const actor = await strapi.db.query(USER_UID).findOne({
+      where: { id: ctx.state.user.id },
+      populate: ['role'],
+    });
+
+    const actorRole = roleTypeOf(actor);
+    if (!['authenticated', 'admin', 'gestor'].includes(actorRole)) {
+      ctx.throw(403, 'No tienes permiso para ver los clientes');
+    }
+
+    const users = await strapi.db.query(USER_UID).findMany({
+      populate: ['role'],
+      orderBy: { createdAt: 'desc' },
+      limit: 1000,
+    });
+
+    const clients = (users || [])
+      .filter((user) => roleTypeOf(user) === 'client')
+      .map((user) => ({
+        id: user.documentId || String(user.id),
+        documentId: user.documentId || String(user.id),
+        name:
+          normalizeText(user.clientName) ||
+          normalizeText(user.username) ||
+          normalizeText(user.email) ||
+          'Cliente',
+        phone: user.clientPhoneNumber || '',
+        email: user.email || '',
+      }));
+
+    ctx.body = { data: clients };
+  },
+
+  async listGestores(ctx) {
+    await requireAdminUser(ctx);
+
+    const [users, products] = await Promise.all([
+      strapi.db.query(USER_UID).findMany({
+        populate: ['role'],
+        orderBy: { createdAt: 'asc' },
+        limit: 500,
+      }),
+      strapi.db.query('api::product.product').findMany({
+        where: {
+          publishedAt: { $notNull: true },
+          $or: [
+            { gestorDocumentId: { $notNull: true } },
+            { takenByVendor: { $notIn: ['', 'En stock', 'No asignado'] } },
+          ],
+        },
+        limit: 5000,
+      }),
+    ]);
+
+    const gestores = (users || []).filter(
+      (user) => roleTypeOf(user) === 'gestor',
+    );
+    const now = Date.now();
+
+    const rows = gestores.map((gestor) => {
+      const documentId = gestor.documentId || String(gestor.id);
+      const names = [
+        normalizeText(gestor.clientName),
+        normalizeText(gestor.username),
+        normalizeText(gestor.email),
+      ].filter(Boolean);
+      const ownProducts = (products || []).filter((product) => {
+        if (product.gestorDocumentId) {
+          return product.gestorDocumentId === documentId;
+        }
+        return names.includes(normalizeText(product.takenByVendor));
+      });
+      const active = ownProducts.filter((product) =>
+        ['Recibido', 'Disponible'].includes(product.deliveredStatus),
+      );
+      const sold = ownProducts.filter(
+        (product) => product.deliveredStatus === 'Vendido',
+      );
+      const reserved = active.filter((product) => {
+        const until = product.gestorReservedUntil
+          ? new Date(product.gestorReservedUntil).getTime()
+          : NaN;
+        return Number.isFinite(until) && until > now;
+      });
+      const sum = (items, field) =>
+        items.reduce(
+          (total, item) => total + Math.round(Number(item?.[field]) || 0),
+          0,
+        );
+
+      return {
+        ...mapStaffUser(gestor, 'gestor'),
+        activeProducts: active.length,
+        reservedProducts: reserved.length,
+        soldProducts: sold.length,
+        activeMinValue: sum(active, 'gestorMinPrice'),
+        activeSaleValue: sum(active, 'sellPrice'),
+        totalSales: sum(sold, 'gestorSalePrice'),
+        businessReceived: sum(sold, 'soldPrice'),
+        totalProfit: sum(sold, 'gestorProfit'),
+      };
+    });
+
+    ctx.body = { data: rows };
   },
 
   async deleteClient(ctx) {

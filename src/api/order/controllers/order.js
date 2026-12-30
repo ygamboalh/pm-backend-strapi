@@ -555,6 +555,10 @@ function mapMessengerUser(user) {
     username: normalizeText(user.username),
     email: normalizeText(user.email),
     phone: normalizeText(user.clientPhoneNumber),
+    role: roleType(user) || 'mensajero',
+    blocked: Boolean(user.blocked),
+    confirmed: Boolean(user.confirmed),
+    createdAt: user.createdAt || null,
   };
 }
 

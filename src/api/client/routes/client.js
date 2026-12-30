@@ -67,6 +67,42 @@ module.exports = {
       },
     },
     {
+      method: 'GET',
+      path: '/clients/gestores',
+      handler: 'client.listGestores',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'GET',
+      path: '/clients/gestor/list',
+      handler: 'client.listGestorClients',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'POST',
+      path: '/clients/staff',
+      handler: 'client.createStaff',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
+      method: 'PUT',
+      path: '/clients/staff/:documentId',
+      handler: 'client.updateStaff',
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
+    {
       method: 'PUT',
       path: '/clients/:documentId',
       handler: 'client.updateClient',

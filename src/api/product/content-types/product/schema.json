@@ -167,6 +167,48 @@
     },
     "shippedAt": {
       "type": "datetime"
+    },
+    "gestorDocumentId": {
+      "type": "string"
+    },
+    "gestorName": {
+      "type": "string"
+    },
+    "gestorPhone": {
+      "type": "string"
+    },
+    "gestorMinPrice": {
+      "type": "integer",
+      "default": 0
+    },
+    "gestorSalePrice": {
+      "type": "integer",
+      "default": 0
+    },
+    "gestorProfit": {
+      "type": "integer",
+      "default": 0
+    },
+    "gestorReservedClientDocumentId": {
+      "type": "string"
+    },
+    "gestorReservedClientName": {
+      "type": "string"
+    },
+    "gestorReservedClientPhone": {
+      "type": "string"
+    },
+    "gestorReservedAt": {
+      "type": "datetime"
+    },
+    "gestorReservedUntil": {
+      "type": "datetime"
+    },
+    "soldToClientName": {
+      "type": "string"
+    },
+    "soldToClientDocumentId": {
+      "type": "string"
     }
   }
 }

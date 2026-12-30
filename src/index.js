@@ -312,6 +312,12 @@ module.exports = {
       'Mensajero',
       'Repartidor con acceso a pedidos asignados',
     );
+    await ensureRole(
+      strapi,
+      'gestor',
+      'Gestor de venta',
+      'Vendedor con productos asignados y comisiones por margen',
+    );
     await grantPermissions(
       strapi,
       'api::order.order',
@@ -327,6 +333,49 @@ module.exports = {
         'updateMessengerPayment',
       ],
       'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['createStaff', 'updateStaff', 'listGestores'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::product.product',
+      ['gestorAdminList', 'registerGestorSale', 'gestorRelease'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::product.product',
+      ['gestorMine', 'gestorReserve', 'gestorRelease'],
+      'gestor',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['listGestorClients'],
+      'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['listGestorClients'],
+      'gestor',
+    );
+    await grantPermissions(strapi, 'api::client.client', ['me'], 'gestor');
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['updateMe'],
+      'gestor',
+    );
+    await grantPermissions(
+      strapi,
+      'api::notification.notification',
+      ['mine', 'markRead', 'markAllRead'],
+      'gestor',
     );
     await grantPermissions(
       strapi,

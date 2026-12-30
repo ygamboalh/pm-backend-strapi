@@ -595,6 +595,10 @@ export interface ApiCashCash extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    expenseNature: Schema.Attribute.Enumeration<
+      ['operativo', 'inventario', 'envio', 'retiro', 'ajuste']
+    >;
+    expenseNote: Schema.Attribute.String & Schema.Attribute.DefaultTo<''>;
     ganancia: Schema.Attribute.Integer &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<0>;
@@ -840,7 +844,10 @@ export interface ApiMonthlyReportMonthlyReport
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    customsExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     deliveredOrders: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    familyExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    houseExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     isClosed: Schema.Attribute.Boolean &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<false>;
@@ -855,7 +862,14 @@ export interface ApiMonthlyReportMonthlyReport
     monthKey: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Unique;
+    netGain: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    netMarginPercent: Schema.Attribute.Decimal & Schema.Attribute.DefaultTo<0>;
+    netProfitTracked: Schema.Attribute.Boolean &
+      Schema.Attribute.DefaultTo<false>;
     notes: Schema.Attribute.Text;
+    operatingExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    otherOperatingExpenses: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
     pendingShipping: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     publishedAt: Schema.Attribute.DateTime;
     purchaseCount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
@@ -866,6 +880,7 @@ export interface ApiMonthlyReportMonthlyReport
     realGain: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     recoveredInvestment: Schema.Attribute.Integer &
       Schema.Attribute.DefaultTo<0>;
+    refundExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     registeredClients: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     salesCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     salesCount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
@@ -873,6 +888,7 @@ export interface ApiMonthlyReportMonthlyReport
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<0>;
     storeInventory: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    taxExpenses: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     totalFund: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     totalSales: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     updatedAt: Schema.Attribute.DateTime;
@@ -934,6 +950,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     draftAndPublish: false;
   };
   attributes: {
+    assignedAt: Schema.Attribute.DateTime;
     basePrice: Schema.Attribute.Integer;
     cancelledAt: Schema.Attribute.DateTime;
     clientDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
@@ -944,6 +961,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     deliveredAt: Schema.Attribute.DateTime;
+    deliveredByDocumentId: Schema.Attribute.String;
     deliveryAddress: Schema.Attribute.Text & Schema.Attribute.Required;
     deliveryTax: Schema.Attribute.Integer;
     deliveryZone: Schema.Attribute.String;
@@ -954,6 +972,13 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::order.order'> &
       Schema.Attribute.Private;
+    messengerDocumentId: Schema.Attribute.String;
+    messengerFee: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    messengerName: Schema.Attribute.String;
+    messengerPaid: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    messengerPaidAt: Schema.Attribute.DateTime;
+    messengerPhone: Schema.Attribute.String;
+    messengerSeenAt: Schema.Attribute.DateTime;
     note: Schema.Attribute.Text;
     orderCode: Schema.Attribute.String &
       Schema.Attribute.Required &
@@ -1041,6 +1066,17 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
       Schema.Attribute.DefaultTo<30>;
     gainPlanned: Schema.Attribute.Integer & Schema.Attribute.Required;
     gainReal: Schema.Attribute.Integer & Schema.Attribute.Required;
+    gestorDocumentId: Schema.Attribute.String;
+    gestorMinPrice: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    gestorName: Schema.Attribute.String;
+    gestorPhone: Schema.Attribute.String;
+    gestorProfit: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    gestorReservedAt: Schema.Attribute.DateTime;
+    gestorReservedClientDocumentId: Schema.Attribute.String;
+    gestorReservedClientName: Schema.Attribute.String;
+    gestorReservedClientPhone: Schema.Attribute.String;
+    gestorReservedUntil: Schema.Attribute.DateTime;
+    gestorSalePrice: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     isInDiscount: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     localCost: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
@@ -1073,6 +1109,8 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
     soldDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
     soldPrice: Schema.Attribute.Integer & Schema.Attribute.Required;
     soldToClient: Schema.Attribute.String;
+    soldToClientDocumentId: Schema.Attribute.String;
+    soldToClientName: Schema.Attribute.String;
     takenByVendor: Schema.Attribute.String & Schema.Attribute.Required;
     totalCost: Schema.Attribute.Integer & Schema.Attribute.Required;
     updatedAt: Schema.Attribute.DateTime;
@@ -1677,25 +1715,27 @@ export interface PluginUsersPermissionsUser
   };
   attributes: {
     blocked: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
-    bronceDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
-    clientCategory: Schema.Attribute.String & Schema.Attribute.Required;
+    bronceDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    clientCategory: Schema.Attribute.String &
+      Schema.Attribute.DefaultTo<'Registrado'>;
     clientName: Schema.Attribute.String;
-    clientPhoneNumber: Schema.Attribute.String & Schema.Attribute.Required;
-    clientTotalPurchases: Schema.Attribute.Integer & Schema.Attribute.Required;
+    clientPhoneNumber: Schema.Attribute.String & Schema.Attribute.DefaultTo<''>;
+    clientTotalPurchases: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
     confirmationToken: Schema.Attribute.String & Schema.Attribute.Private;
     confirmed: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
-    earnedPoints: Schema.Attribute.Integer & Schema.Attribute.Required;
+    earnedPoints: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     email: Schema.Attribute.Email &
       Schema.Attribute.Required &
       Schema.Attribute.SetMinMaxLength<{
         minLength: 6;
       }>;
-    firstDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
+    firstDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     givenReferalCode: Schema.Attribute.String;
-    goldDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
+    goldDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
@@ -1710,13 +1750,13 @@ export interface PluginUsersPermissionsUser
     provider: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
     referalCode: Schema.Attribute.String;
-    registerDate: Schema.Attribute.DateTime & Schema.Attribute.Required;
+    registerDate: Schema.Attribute.DateTime;
     resetPasswordToken: Schema.Attribute.String & Schema.Attribute.Private;
     role: Schema.Attribute.Relation<
       'manyToOne',
       'plugin::users-permissions.role'
     >;
-    silverDiscount: Schema.Attribute.Integer & Schema.Attribute.Required;
+    silverDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
