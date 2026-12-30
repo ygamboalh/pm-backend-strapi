@@ -780,6 +780,361 @@ async function deliverOrder(order, options = {}) {
 }
 
 module.exports = {
+  async createManual(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const deliveryAddress = normalizeText(body.deliveryAddress);
+    const note = normalizeText(body.note).slice(0, 500);
+    const zoneFields = {
+      local: 'localDeliveryTax',
+      localFar: 'localFarDeliveryTax',
+      far: 'farDeliveryTax',
+    };
+    const zoneRaw = normalizeText(body.deliveryZone);
+    const deliveryZone = zoneFields[zoneRaw]
+      ? zoneRaw
+      : zoneRaw
+        ? 'Personalizada'
+        : '';
+
+    if (rawItems.length === 0) {
+      ctx.throw(400, 'Agrega al menos un producto al pedido');
+    }
+
+    if (deliveryAddress.length < 5) {
+      ctx.throw(400, 'Escribe una dirección de entrega válida');
+    }
+
+    let selectedClient = null;
+    const clientDocumentId = normalizeText(body.clientDocumentId);
+    if (clientDocumentId) {
+      const foundClient = await strapi.db.query(USER_UID).findOne({
+        where: { documentId: clientDocumentId },
+        populate: ['role'],
+      });
+      if (!foundClient || roleType(foundClient) !== 'client') {
+        ctx.throw(400, 'No se encontró el cliente seleccionado');
+      }
+      selectedClient = foundClient;
+    }
+
+    const clientName =
+      normalizeText(body.clientName) ||
+      normalizeText(selectedClient?.clientName) ||
+      normalizeText(selectedClient?.username) ||
+      '';
+    const clientPhone =
+      normalizeText(body.clientPhone) ||
+      normalizeText(selectedClient?.clientPhoneNumber) ||
+      '';
+
+    if (clientName.length < 2) {
+      ctx.throw(400, 'Escribe el nombre del cliente');
+    }
+
+    if (String(clientPhone).replace(/\D/g, '').length < 6) {
+      ctx.throw(400, 'Escribe un teléfono de cliente válido');
+    }
+
+    const configurations = await strapi
+      .documents('api::configuration.configuration')
+      .findMany({
+        status: 'published',
+        sort: ['configCreatedAt:desc'],
+        limit: 1,
+      });
+    const configuration = configurations?.[0] ?? null;
+
+    const catalogItems = rawItems.filter(
+      (item) => normalizeText(item?.productDocumentId),
+    );
+    const catalogIds = [
+      ...new Set(catalogItems.map((item) => normalizeText(item.productDocumentId))),
+    ];
+
+    if (catalogIds.length > 0 && catalogIds.length !== catalogItems.length) {
+      ctx.throw(400, 'No repitas la misma unidad del inventario en el pedido');
+    }
+
+    const catalogProducts =
+      catalogIds.length > 0
+        ? await strapi.db.query(PRODUCT_UID).findMany({
+            where: {
+              documentId: { $in: catalogIds },
+              publishedAt: { $notNull: true },
+            },
+            populate: ['productImage'],
+          })
+        : [];
+    const productById = new Map(
+      (catalogProducts || []).map((product) => [product.documentId, product]),
+    );
+
+    const preparedLines = rawItems.map((raw, index) => {
+      const productDocumentId = normalizeText(raw?.productDocumentId);
+      let product = null;
+
+      if (productDocumentId) {
+        product = productById.get(productDocumentId) || null;
+        if (!product) {
+          ctx.throw(404, 'Uno de los productos del inventario ya no existe');
+        }
+        if (!isSellable(product)) {
+          ctx.throw(
+            409,
+            `El producto "${product.productDescription || 'Producto'}" ya no está disponible`,
+          );
+        }
+      }
+
+      const name = product
+        ? product.productDescription || 'Producto'
+        : normalizeText(raw?.productName);
+      const category = product
+        ? product.category || ''
+        : normalizeText(raw?.productCategory) || 'Producto';
+
+      if (name.length < 2) {
+        ctx.throw(
+          400,
+          `Escribe el nombre del producto en la línea ${index + 1}`,
+        );
+      }
+
+      const rawPrice = Number(raw?.price);
+      const fallbackPrice = product
+        ? Number(product.sellPrice) || Number(product.outPrice) || 0
+        : NaN;
+      const price = Number.isFinite(rawPrice) ? rawPrice : fallbackPrice;
+
+      if (!Number.isFinite(price) || price < 0) {
+        ctx.throw(400, `El precio de "${name}" no es válido`);
+      }
+
+      const quantity = product
+        ? 1
+        : Math.min(999, Math.max(1, Math.floor(Number(raw?.quantity) || 1)));
+      const image = product ? firstMedia(product.productImage) : null;
+
+      return {
+        productDocumentId: productDocumentId || '',
+        unitIds: productDocumentId ? [productDocumentId] : [],
+        productName: name,
+        productCategory: category,
+        image: mediaUrl(image),
+        imageId: image?.id || null,
+        quantity,
+        basePrice: Math.round(price),
+        referencePrice: Math.round(price),
+        localDiscount: 0,
+        price: Math.round(price),
+        discountPercent: 0,
+        discountAmount: 0,
+        hasDiscount: false,
+        freeShipping: false,
+      };
+    });
+
+    const subtotal = preparedLines.reduce(
+      (sum, line) => sum + line.price * line.quantity,
+      0,
+    );
+
+    if (subtotal <= 0) {
+      ctx.throw(400, 'El total de los productos debe ser mayor que 0');
+    }
+
+    const rawDiscount = Number(body.discountAmount) || 0;
+    const discountAmount = Math.min(
+      subtotal,
+      Math.max(0, Math.round(rawDiscount)),
+    );
+    const discountPercent =
+      subtotal > 0
+        ? Number(((discountAmount / subtotal) * 100).toFixed(2))
+        : 0;
+    const deliveryTax =
+      body.deliveryTax === undefined ||
+      body.deliveryTax === null ||
+      body.deliveryTax === ''
+        ? Math.max(
+            0,
+            Math.round(Number(configuration?.[zoneFields[zoneRaw]]) || 0),
+          )
+        : Math.round(Number(body.deliveryTax));
+
+    if (!Number.isFinite(deliveryTax) || deliveryTax < 0) {
+      ctx.throw(400, 'El costo de envío no es válido');
+    }
+
+    const productPrice = Math.max(0, subtotal - discountAmount);
+    const total = productPrice + deliveryTax;
+    let allocatedDiscount = 0;
+    const jsonItems = preparedLines.map((line, index) => {
+      const { imageId, ...rest } = line;
+      const lineGross = line.price * line.quantity;
+      let clientDiscount = 0;
+
+      if (discountAmount > 0) {
+        const isLast = index === preparedLines.length - 1;
+        clientDiscount = isLast
+          ? Math.max(0, discountAmount - allocatedDiscount)
+          : Math.round(
+              discountAmount * (subtotal > 0 ? lineGross / subtotal : 0),
+            );
+        allocatedDiscount += clientDiscount;
+      }
+
+      return {
+        ...rest,
+        clientDiscount,
+        lineTotal: Math.max(0, lineGross - clientDiscount),
+      };
+    });
+
+    let messenger = null;
+    let messengerFee = 0;
+    const messengerDocumentId = normalizeText(body.messengerDocumentId);
+    if (messengerDocumentId) {
+      messenger = await strapi.db.query(USER_UID).findOne({
+        where: { documentId: messengerDocumentId },
+        populate: ['role'],
+      });
+      if (!messenger || !isMessengerRole(messenger)) {
+        ctx.throw(404, 'No se encontró el mensajero');
+      }
+      if (messenger.blocked) {
+        ctx.throw(400, 'El mensajero está bloqueado');
+      }
+      const rawFee =
+        body.messengerFee === undefined ||
+        body.messengerFee === null ||
+        body.messengerFee === ''
+          ? deliveryTax
+          : Number(body.messengerFee);
+      if (!Number.isFinite(rawFee) || rawFee < 0) {
+        ctx.throw(400, 'La tarifa del mensajero no es válida');
+      }
+      messengerFee = Math.round(rawFee);
+    }
+
+    const status = messenger
+      ? 'En camino'
+      : normalizeText(body.status) === 'Pendiente'
+        ? 'Pendiente'
+        : 'Confirmada';
+    const now = new Date().toISOString();
+    const reservationExpiresAt =
+      catalogIds.length > 0
+        ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
+    const orderCode = buildOrderCode();
+    const firstLine = preparedLines[0];
+    const imageLine = preparedLines.find((line) => line.imageId);
+    const productName =
+      preparedLines.length === 1
+        ? `${firstLine.productName}${
+            firstLine.quantity > 1 ? ` x${firstLine.quantity}` : ''
+          }`
+        : `${preparedLines.length} productos`;
+
+    if (catalogIds.length > 0) {
+      const reservation = await strapi.db.query(PRODUCT_UID).updateMany({
+        where: {
+          documentId: { $in: catalogIds },
+          deliveredStatus: { $in: ['Recibido', 'Disponible'] },
+          reservedUntil: { $null: true },
+        },
+        data: {
+          reservedUntil: reservationExpiresAt,
+          reservedForOrder: orderCode,
+        },
+      });
+      const reservedCount =
+        typeof reservation === 'number'
+          ? reservation
+          : Number(reservation?.count) || 0;
+
+      if (reservedCount < catalogIds.length) {
+        await releaseReservation(orderCode);
+        ctx.throw(
+          409,
+          'Alguna unidad acaba de ser reservada. Actualiza e inténtalo de nuevo',
+        );
+      }
+    }
+
+    try {
+      const created = await strapi.db.query(ORDER_UID).create({
+        data: {
+          orderCode,
+          status,
+          clientDocumentId: selectedClient?.documentId || 'manual',
+          clientName,
+          clientPhoneNumber: clientPhone,
+          productDocumentId: firstLine.productDocumentId || 'manual',
+          productName,
+          productCategory: firstLine.productCategory || '',
+          productPrice,
+          basePrice: subtotal,
+          discountPercent,
+          discountAmount,
+          discountLabel:
+            discountAmount > 0
+              ? normalizeText(body.discountLabel).slice(0, 120) ||
+                'Descuento manual'
+              : null,
+          ...(imageLine?.imageId ? { productImage: imageLine.imageId } : {}),
+          note: note || null,
+          deliveryAddress,
+          deliveryTax,
+          deliveryZone,
+          total,
+          items: jsonItems,
+          reservationExpiresAt,
+          confirmedAt: status !== 'Pendiente' ? now : null,
+          ...(messenger
+            ? {
+                messengerDocumentId: messenger.documentId,
+                messengerName:
+                  normalizeText(messenger.clientName) ||
+                  normalizeText(messenger.username) ||
+                  normalizeText(messenger.email) ||
+                  'Mensajero',
+                messengerPhone: normalizeText(messenger.clientPhoneNumber),
+                messengerFee,
+                assignedAt: now,
+                messengerSeenAt: null,
+                messengerPaid: false,
+              }
+            : {}),
+        },
+      });
+
+      const order = await strapi.db.query(ORDER_UID).findOne({
+        where: { documentId: created.documentId },
+        populate: ['productImage'],
+      });
+
+      if (messenger) {
+        await notifyMessengerAssigned(order, messenger);
+      }
+      if (selectedClient && status !== 'Pendiente') {
+        await notifyOrderStatus(order, status);
+      }
+
+      ctx.body = {
+        data: mapOrder(order, { includeMessengerFee: true }),
+      };
+    } catch (error) {
+      await releaseReservation(orderCode);
+      throw error;
+    }
+  },
+
   async createCart(ctx) {
     const user = await getAuthUser(ctx);
     const body = ctx.request.body?.data ?? ctx.request.body ?? {};

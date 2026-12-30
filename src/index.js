@@ -332,6 +332,7 @@ module.exports = {
         'assignMessenger',
         'updateMessengerPayment',
         'deleteOrder',
+        'createManual',
       ],
       'authenticated',
     );
