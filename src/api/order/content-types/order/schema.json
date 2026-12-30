@@ -99,6 +99,35 @@
     },
     "total": {
       "type": "integer"
+    },
+    "messengerDocumentId": {
+      "type": "string"
+    },
+    "messengerName": {
+      "type": "string"
+    },
+    "messengerPhone": {
+      "type": "string"
+    },
+    "messengerFee": {
+      "type": "integer",
+      "default": 0
+    },
+    "assignedAt": {
+      "type": "datetime"
+    },
+    "messengerSeenAt": {
+      "type": "datetime"
+    },
+    "messengerPaid": {
+      "type": "boolean",
+      "default": false
+    },
+    "messengerPaidAt": {
+      "type": "datetime"
+    },
+    "deliveredByDocumentId": {
+      "type": "string"
     }
   }
 }

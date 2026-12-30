@@ -28,6 +28,23 @@ async function grantPermissions(strapi, uid, actions, roleType = 'authenticated'
   }
 }
 
+async function ensureRole(strapi, type, name, description = '') {
+  try {
+    const existing = await strapi
+      .query('plugin::users-permissions.role')
+      .findOne({ where: { type } });
+
+    if (existing) return existing;
+
+    return await strapi.query('plugin::users-permissions.role').create({
+      data: { name, description, type },
+    });
+  } catch (error) {
+    strapi.log.error(`No se pudo asegurar el rol ${type}: ${error.message}`);
+    return null;
+  }
+}
+
 /**
  * Deja en los logs exactamente en qué host:puerto escucha el servidor. Es la
  * causa número uno de un 502 en Railway: el dominio apunta a un puerto donde
@@ -289,11 +306,46 @@ module.exports = {
       ['create', 'createCart', 'mine'],
       'client',
     );
+    await ensureRole(
+      strapi,
+      'mensajero',
+      'Mensajero',
+      'Repartidor con acceso a pedidos asignados',
+    );
     await grantPermissions(
       strapi,
       'api::order.order',
-      ['find', 'updateStatus', 'create', 'createCart', 'mine', 'reserve'],
+      [
+        'find',
+        'updateStatus',
+        'create',
+        'createCart',
+        'mine',
+        'reserve',
+        'listMessengers',
+        'assignMessenger',
+        'updateMessengerPayment',
+      ],
       'authenticated',
+    );
+    await grantPermissions(
+      strapi,
+      'api::order.order',
+      ['messengerOrders', 'messengerSeen', 'messengerUpdateStatus'],
+      'mensajero',
+    );
+    await grantPermissions(
+      strapi,
+      'api::notification.notification',
+      ['mine', 'markRead', 'markAllRead'],
+      'mensajero',
+    );
+    await grantPermissions(strapi, 'api::client.client', ['me'], 'mensajero');
+    await grantPermissions(
+      strapi,
+      'api::client.client',
+      ['updateMe'],
+      'mensajero',
     );
     await grantPermissions(
       strapi,

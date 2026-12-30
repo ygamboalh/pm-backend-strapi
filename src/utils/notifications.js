@@ -188,6 +188,36 @@ async function notifyOrderStatus(order, status) {
   }
 }
 
+async function notifyMessengerAssigned(order, messenger) {
+  if (!order || !messenger?.id) return;
+
+  try {
+    const fee = Number(order.messengerFee) || 0;
+    const parts = [
+      `Pedido ${order.orderCode || ''} para ${order.clientName || 'un cliente'}.`,
+      order.deliveryAddress ? `Dirección: ${order.deliveryAddress}.` : '',
+      fee > 0 ? `Ganas ${formatMoney(fee)} al entregarlo.` : '',
+    ].filter(Boolean);
+
+    await notifyRecipients([messenger.id], {
+      type: 'order_assigned',
+      title: 'Nuevo pedido asignado',
+      body: parts.join(' '),
+      url: '/tienda-online?tab=pedidos',
+      data: {
+        orderDocumentId: order.documentId,
+        orderCode: order.orderCode || '',
+        messengerFee: fee,
+      },
+      dedupeKey: `order-assigned:${order.documentId}:${order.messengerDocumentId || messenger.documentId || messenger.id}:${order.assignedAt || ''}`,
+    });
+  } catch (error) {
+    strapi.log.error(
+      `[notifications] Error notificando al mensajero: ${error.message}`,
+    );
+  }
+}
+
 async function notifyEncargoStatus(encargo, status) {
   if (!encargo || !status) return;
 
@@ -292,6 +322,7 @@ module.exports = {
   notifyAllClients,
   notifyNewOrder,
   notifyOrderStatus,
+  notifyMessengerAssigned,
   notifyEncargoStatus,
   notifyDiscount,
 };

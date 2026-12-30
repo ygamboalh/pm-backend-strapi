@@ -69,45 +69,44 @@
     },
     "clientCategory": {
       "type": "string",
-      "required": true
+      "default": "Registrado"
     },
     "clientName": {
       "type": "string"
     },
     "clientPhoneNumber": {
       "type": "string",
-      "required": true
+      "default": ""
     },
     "clientTotalPurchases": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "registerDate": {
-      "type": "datetime",
-      "required": true
+      "type": "datetime"
     },
     "referalCode": {
       "type": "string"
     },
     "firstDiscount": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "bronceDiscount": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "silverDiscount": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "goldDiscount": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "earnedPoints": {
       "type": "integer",
-      "required": true
+      "default": 0
     },
     "givenReferalCode": {
       "type": "string"

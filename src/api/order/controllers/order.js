@@ -1,7 +1,11 @@
 'use strict';
 
 const crypto = require('crypto');
-const { notifyNewOrder, notifyOrderStatus } = require('../../../utils/notifications');
+const {
+  notifyNewOrder,
+  notifyOrderStatus,
+  notifyMessengerAssigned,
+} = require('../../../utils/notifications');
 
 const USER_UID = 'plugin::users-permissions.user';
 const ORDER_UID = 'api::order.order';
@@ -118,7 +122,7 @@ function normalizeItems(value) {
   return [];
 }
 
-function mapOrder(order) {
+function mapOrder(order, options = {}) {
   const items = normalizeItems(order.items).map((item) => ({
     productDocumentId: item.productDocumentId || '',
     unitIds: Array.isArray(item.unitIds) ? item.unitIds : [],
@@ -146,7 +150,7 @@ function mapOrder(order) {
   const productPrice = Number(order.productPrice) || 0;
   const discountAmount = Number(order.discountAmount) || 0;
 
-  return {
+  const mapped = {
     id: order.documentId,
     code: order.orderCode,
     status: order.status,
@@ -178,7 +182,49 @@ function mapOrder(order) {
     cancelledAt: order.cancelledAt || null,
     createdAt: order.createdAt || null,
     updatedAt: order.updatedAt || null,
+    messengerDocumentId: order.messengerDocumentId || '',
+    messengerName: order.messengerName || '',
+    messengerPhone: order.messengerPhone || '',
+    assignedAt: order.assignedAt || null,
+    messengerSeenAt: order.messengerSeenAt || null,
+    messengerPaid: Boolean(order.messengerPaid),
+    messengerPaidAt: order.messengerPaidAt || null,
+    deliveredByDocumentId: order.deliveredByDocumentId || '',
   };
+
+  if (options.includeMessengerFee) {
+    mapped.messengerFee = Number(order.messengerFee) || 0;
+  }
+
+  return mapped;
+}
+
+function roleType(user) {
+  return typeof user?.role === 'string' ? user.role : user?.role?.type || '';
+}
+
+function isAdminRole(user) {
+  return ['authenticated', 'admin'].includes(roleType(user));
+}
+
+function isMessengerRole(user) {
+  return roleType(user) === 'mensajero';
+}
+
+function requireAdmin(user) {
+  if (!isAdminRole(user)) {
+    const error = new Error('Solo administradores');
+    error.status = 403;
+    throw error;
+  }
+}
+
+function requireMessenger(user) {
+  if (!isMessengerRole(user)) {
+    const error = new Error('Solo mensajeros');
+    error.status = 403;
+    throw error;
+  }
 }
 
 async function getAuthUser(ctx) {
@@ -190,6 +236,7 @@ async function getAuthUser(ctx) {
 
   const user = await strapi.db.query(USER_UID).findOne({
     where: { id: authUser.id },
+    populate: ['role'],
   });
 
   if (!user) {
@@ -494,6 +541,52 @@ async function findOrder(documentId) {
     where: { documentId },
     populate: ['productImage'],
   });
+}
+
+function mapMessengerUser(user) {
+  return {
+    id: user.documentId || String(user.id),
+    documentId: user.documentId || String(user.id),
+    name:
+      normalizeText(user.clientName) ||
+      normalizeText(user.username) ||
+      normalizeText(user.email) ||
+      'Mensajero',
+    username: normalizeText(user.username),
+    email: normalizeText(user.email),
+    phone: normalizeText(user.clientPhoneNumber),
+  };
+}
+
+async function deliverOrder(order, options = {}) {
+  const items = normalizeItems(order.items);
+
+  if (items.length > 0) {
+    await registerDeliveredItems(order, items);
+  } else {
+    await registerDeliveredSale(order);
+  }
+
+  const now = new Date().toISOString();
+  const pointsEarned = await applyLoyaltyOnDelivery(order);
+  const data = {
+    status: 'Entregada',
+    deliveredAt: now,
+    pointsEarned,
+  };
+
+  if (options.deliveredByDocumentId) {
+    data.deliveredByDocumentId = options.deliveredByDocumentId;
+  }
+
+  await strapi.db.query(ORDER_UID).update({
+    where: { documentId: order.documentId },
+    data,
+  });
+
+  const updatedOrder = await findOrder(order.documentId);
+  await notifyOrderStatus(updatedOrder, 'Entregada');
+  return updatedOrder;
 }
 
 module.exports = {
@@ -1024,9 +1117,14 @@ module.exports = {
 
   async find(ctx) {
     const user = await getAuthUser(ctx);
+    requireAdmin(user);
     await expireStaleOrders();
     const status = normalizeText(ctx.query.status);
-    const where = status ? { status } : {};
+    const messengerDocumentId = normalizeText(ctx.query.messengerDocumentId);
+    const where = {
+      ...(status ? { status } : {}),
+      ...(messengerDocumentId ? { messengerDocumentId } : {}),
+    };
 
     const orders = await strapi.db.query(ORDER_UID).findMany({
       where,
@@ -1036,16 +1134,19 @@ module.exports = {
     });
 
     ctx.body = {
-      data: (orders || []).map(mapOrder),
+      data: (orders || []).map((order) =>
+        mapOrder(order, { includeMessengerFee: true }),
+      ),
       meta: {
         total: orders?.length ?? 0,
-        userRole: user.role?.type || '',
+        userRole: roleType(user),
       },
     };
   },
 
   async updateStatus(ctx) {
-    await getAuthUser(ctx);
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
     await expireStaleOrders();
 
     const documentId = normalizeText(ctx.params.documentId);
@@ -1086,7 +1187,9 @@ module.exports = {
     }
 
     if (order.status === status) {
-      ctx.body = { data: mapOrder(order) };
+      ctx.body = {
+        data: mapOrder(order, { includeMessengerFee: true }),
+      };
       return;
     }
 
@@ -1107,28 +1210,18 @@ module.exports = {
         data: { status, cancelledAt: now },
       });
       const updatedOrder = await findOrder(documentId);
-      ctx.body = { data: mapOrder(updatedOrder) };
+      ctx.body = {
+        data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+      };
       await notifyOrderStatus(updatedOrder, status);
       return;
     }
 
     if (status === 'Entregada') {
-      const items = normalizeItems(order.items);
-
-      if (items.length > 0) {
-        await registerDeliveredItems(order, items);
-      } else {
-        await registerDeliveredSale(order);
-      }
-
-      const pointsEarned = await applyLoyaltyOnDelivery(order);
-      await strapi.db.query(ORDER_UID).update({
-        where: { documentId },
-        data: { status, deliveredAt: now, pointsEarned },
-      });
-      const updatedOrder = await findOrder(documentId);
-      ctx.body = { data: mapOrder(updatedOrder) };
-      await notifyOrderStatus(updatedOrder, status);
+      const updatedOrder = await deliverOrder(order);
+      ctx.body = {
+        data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+      };
       return;
     }
 
@@ -1141,7 +1234,287 @@ module.exports = {
     });
 
     const updatedOrder = await findOrder(documentId);
-    ctx.body = { data: mapOrder(updatedOrder) };
+    ctx.body = {
+      data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+    };
     await notifyOrderStatus(updatedOrder, status);
+  },
+
+  async messengerOrders(ctx) {
+    const user = await getAuthUser(ctx);
+    requireMessenger(user);
+    await expireStaleOrders();
+
+    const messengerDocumentId = user.documentId || String(user.id);
+    const orders = await strapi.db.query(ORDER_UID).findMany({
+      where: { messengerDocumentId },
+      populate: ['productImage'],
+      orderBy: { createdAt: 'desc' },
+      limit: 200,
+    });
+
+    const newCount = (orders || []).filter(
+      (order) =>
+        !order.messengerSeenAt &&
+        ['Confirmada', 'En camino'].includes(order.status),
+    ).length;
+
+    ctx.body = {
+      data: (orders || []).map((order) =>
+        mapOrder(order, { includeMessengerFee: true }),
+      ),
+      meta: {
+        total: orders?.length ?? 0,
+        newCount,
+      },
+    };
+  },
+
+  async messengerSeen(ctx) {
+    const user = await getAuthUser(ctx);
+    requireMessenger(user);
+
+    const messengerDocumentId = user.documentId || String(user.id);
+    await strapi.db.query(ORDER_UID).updateMany({
+      where: {
+        messengerDocumentId,
+        messengerSeenAt: { $null: true },
+      },
+      data: { messengerSeenAt: new Date().toISOString() },
+    });
+
+    ctx.body = { data: { ok: true } };
+  },
+
+  async messengerUpdateStatus(ctx) {
+    const user = await getAuthUser(ctx);
+    requireMessenger(user);
+    await expireStaleOrders();
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const status = normalizeText(body.status);
+
+    if (status !== 'Entregada') {
+      ctx.throw(400, 'El mensajero solo puede marcar un pedido como entregado');
+    }
+
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+      populate: ['productImage'],
+    });
+
+    if (!order) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    const messengerDocumentId = user.documentId || String(user.id);
+    if (order.messengerDocumentId !== messengerDocumentId) {
+      ctx.throw(403, 'Este pedido no está asignado a tu cuenta');
+    }
+
+    if (order.status === 'Entregada') {
+      ctx.body = {
+        data: mapOrder(order, { includeMessengerFee: true }),
+      };
+      return;
+    }
+
+    if (order.status !== 'En camino') {
+      ctx.throw(400, 'El pedido no está en camino');
+    }
+
+    const updatedOrder = await deliverOrder(order, {
+      deliveredByDocumentId: messengerDocumentId,
+    });
+
+    ctx.body = {
+      data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+    };
+  },
+
+  async listMessengers(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const users =
+      (await strapi.db.query(USER_UID).findMany({
+        populate: ['role'],
+        orderBy: { id: 'asc' },
+        limit: 500,
+      })) || [];
+    const messengers = users.filter((item) => isMessengerRole(item));
+    const orders =
+      (await strapi.db.query(ORDER_UID).findMany({
+        where: { messengerDocumentId: { $notNull: true } },
+        limit: 5000,
+        select: [
+          'messengerDocumentId',
+          'status',
+          'messengerFee',
+          'messengerPaid',
+        ],
+      })) || [];
+
+    const rows = messengers.map((messenger) => {
+      const messengerDocumentId =
+        messenger.documentId || String(messenger.id);
+      const own = orders.filter(
+        (order) => order.messengerDocumentId === messengerDocumentId,
+      );
+      const delivered = own.filter((order) => order.status === 'Entregada');
+      const active = own.filter((order) =>
+        ['Confirmada', 'En camino'].includes(order.status),
+      );
+      const sumFees = (list) =>
+        list.reduce((total, order) => total + (Number(order.messengerFee) || 0), 0);
+
+      return {
+        ...mapMessengerUser(messenger),
+        activeOrders: active.length,
+        deliveredOrders: delivered.length,
+        totalEarned: sumFees(delivered),
+        pendingPayment: sumFees(
+          delivered.filter((order) => !order.messengerPaid),
+        ),
+        paid: sumFees(delivered.filter((order) => order.messengerPaid)),
+      };
+    });
+
+    ctx.body = { data: rows };
+  },
+
+  async assignMessenger(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+    await expireStaleOrders();
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const messengerDocumentId = normalizeText(body.messengerDocumentId);
+
+    if (!messengerDocumentId) {
+      ctx.throw(400, 'Selecciona un mensajero');
+    }
+
+    const messenger = await strapi.db.query(USER_UID).findOne({
+      where: { documentId: messengerDocumentId },
+      populate: ['role'],
+    });
+
+    if (!messenger || !isMessengerRole(messenger)) {
+      ctx.throw(404, 'No se encontró el mensajero');
+    }
+
+    if (messenger.blocked) {
+      ctx.throw(400, 'El mensajero está bloqueado');
+    }
+
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+      populate: ['productImage'],
+    });
+
+    if (!order) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    if (!['Confirmada', 'En camino'].includes(order.status)) {
+      ctx.throw(
+        400,
+        'Solo se puede asignar un pedido confirmado o en camino',
+      );
+    }
+
+    let fee;
+    if (
+      body.messengerFee === undefined ||
+      body.messengerFee === null ||
+      body.messengerFee === ''
+    ) {
+      fee =
+        order.messengerDocumentId || Number(order.messengerFee) > 0
+          ? Number(order.messengerFee) || 0
+          : Number(order.deliveryTax) || 0;
+    } else {
+      const parsed = Number(body.messengerFee);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        ctx.throw(400, 'La tarifa del mensajero no es válida');
+      }
+      fee = Math.round(parsed);
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus = order.status === 'Confirmada' ? 'En camino' : order.status;
+    const data = {
+      messengerDocumentId,
+      messengerName:
+        normalizeText(messenger.clientName) ||
+        normalizeText(messenger.username) ||
+        normalizeText(messenger.email) ||
+        'Mensajero',
+      messengerPhone: normalizeText(messenger.clientPhoneNumber),
+      messengerFee: fee,
+      assignedAt: now,
+      messengerSeenAt: null,
+      messengerPaid: false,
+      messengerPaidAt: null,
+      deliveredByDocumentId: '',
+      status: nextStatus,
+    };
+
+    await strapi.db.query(ORDER_UID).update({
+      where: { documentId },
+      data,
+    });
+
+    const updatedOrder = await findOrder(documentId);
+    await notifyMessengerAssigned(updatedOrder, messenger);
+    if (order.status === 'Confirmada' && nextStatus === 'En camino') {
+      await notifyOrderStatus(updatedOrder, 'En camino');
+    }
+
+    ctx.body = {
+      data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+    };
+  },
+
+  async updateMessengerPayment(ctx) {
+    const user = await getAuthUser(ctx);
+    requireAdmin(user);
+
+    const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
+    const paid = Boolean(body.paid);
+
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { documentId },
+      populate: ['productImage'],
+    });
+
+    if (!order) {
+      ctx.throw(404, 'No se encontró el pedido');
+    }
+
+    if (!order.messengerDocumentId) {
+      ctx.throw(400, 'El pedido no tiene mensajero asignado');
+    }
+
+    if (order.status !== 'Entregada') {
+      ctx.throw(400, 'Solo se puede marcar el pago de pedidos entregados');
+    }
+
+    await strapi.db.query(ORDER_UID).update({
+      where: { documentId },
+      data: {
+        messengerPaid: paid,
+        messengerPaidAt: paid ? new Date().toISOString() : null,
+      },
+    });
+
+    const updatedOrder = await findOrder(documentId);
+    ctx.body = {
+      data: mapOrder(updatedOrder, { includeMessengerFee: true }),
+    };
   },
 };
