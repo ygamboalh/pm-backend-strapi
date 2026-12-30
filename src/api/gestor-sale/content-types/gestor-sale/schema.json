@@ -105,6 +105,27 @@
     "note": {
       "type": "text"
     },
+    "requiresDelivery": {
+      "type": "boolean",
+      "default": false
+    },
+    "deliveryAddress": {
+      "type": "text"
+    },
+    "deliveryZone": {
+      "type": "string"
+    },
+    "deliveryTax": {
+      "type": "integer",
+      "default": 0
+    },
+    "deliveryStatus": {
+      "type": "string",
+      "default": ""
+    },
+    "deliveryOrderDocumentId": {
+      "type": "string"
+    },
     "requestedAt": {
       "type": "datetime"
     },

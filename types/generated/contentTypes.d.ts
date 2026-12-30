@@ -865,6 +865,11 @@ export interface ApiGestorSaleGestorSale extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    deliveryAddress: Schema.Attribute.Text;
+    deliveryOrderDocumentId: Schema.Attribute.String;
+    deliveryStatus: Schema.Attribute.String & Schema.Attribute.DefaultTo<''>;
+    deliveryTax: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    deliveryZone: Schema.Attribute.String;
     estimatedCommission: Schema.Attribute.Integer &
       Schema.Attribute.DefaultTo<0>;
     estimatedCommissionPercent: Schema.Attribute.Decimal &
@@ -896,6 +901,8 @@ export interface ApiGestorSaleGestorSale extends Struct.CollectionTypeSchema {
     rejectedAt: Schema.Attribute.DateTime;
     rejectionReason: Schema.Attribute.String;
     requestedAt: Schema.Attribute.DateTime;
+    requiresDelivery: Schema.Attribute.Boolean &
+      Schema.Attribute.DefaultTo<false>;
     saleCode: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Unique;
@@ -1081,6 +1088,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     discountAmount: Schema.Attribute.Integer;
     discountLabel: Schema.Attribute.String;
     discountPercent: Schema.Attribute.Decimal;
+    gestorSaleDocumentId: Schema.Attribute.String;
     items: Schema.Attribute.JSON;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::order.order'> &
@@ -1096,6 +1104,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     orderCode: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Unique;
+    orderType: Schema.Attribute.String & Schema.Attribute.DefaultTo<'store'>;
     pointsEarned: Schema.Attribute.Integer;
     productCategory: Schema.Attribute.String;
     productDocumentId: Schema.Attribute.String & Schema.Attribute.Required;

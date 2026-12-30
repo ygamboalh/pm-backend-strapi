@@ -138,6 +138,13 @@
     },
     "saleClosedByDocumentId": {
       "type": "string"
+    },
+    "orderType": {
+      "type": "string",
+      "default": "store"
+    },
+    "gestorSaleDocumentId": {
+      "type": "string"
     }
   }
 }

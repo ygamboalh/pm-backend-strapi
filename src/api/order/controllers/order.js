@@ -10,6 +10,7 @@ const {
 const USER_UID = 'plugin::users-permissions.user';
 const ORDER_UID = 'api::order.order';
 const PRODUCT_UID = 'api::product.product';
+const GESTOR_SALE_UID = 'api::gestor-sale.gestor-sale';
 const RESERVATION_HOURS = 12;
 const ORDER_STATUSES = ['Pendiente', 'Confirmada', 'En camino', 'Cancelada', 'Entregada'];
 const ORDER_TRANSITIONS = {
@@ -193,6 +194,8 @@ function mapOrder(order, options = {}) {
     saleClosed: Boolean(order.saleClosed),
     saleClosedAt: order.saleClosedAt || null,
     saleClosedByDocumentId: order.saleClosedByDocumentId || '',
+    orderType: order.orderType || 'store',
+    gestorSaleDocumentId: order.gestorSaleDocumentId || '',
   };
 
   if (options.includeMessengerFee) {
@@ -773,9 +776,37 @@ async function holdOrderReservation(order, until) {
 }
 
 async function deliverOrder(order, options = {}) {
+  const now = new Date().toISOString();
+
+  if (order.orderType === 'gestor_delivery') {
+    const deliveryData = {
+      status: 'Entregada',
+      deliveredAt: now,
+      pointsEarned: 0,
+      saleClosed: true,
+      saleClosedAt: now,
+      saleClosedByDocumentId: options.deliveredByDocumentId || '',
+    };
+    if (options.deliveredByDocumentId) {
+      deliveryData.deliveredByDocumentId = options.deliveredByDocumentId;
+    }
+    await strapi.db.query(ORDER_UID).update({
+      where: { documentId: order.documentId },
+      data: deliveryData,
+    });
+    if (order.gestorSaleDocumentId) {
+      await strapi.db.query(GESTOR_SALE_UID).update({
+        where: { documentId: order.gestorSaleDocumentId },
+        data: { deliveryStatus: 'Entregada' },
+      });
+    }
+    const updatedDeliveryOrder = await findOrder(order.documentId);
+    await notifyOrderStatus(updatedDeliveryOrder, 'Entregada');
+    return updatedDeliveryOrder;
+  }
+
   const closeSale = options.closeSale !== false;
   const pointsEarned = closeSale ? await registerOrderSale(order) : 0;
-  const now = new Date().toISOString();
   const data = {
     status: 'Entregada',
     deliveredAt: now,
@@ -1732,10 +1763,22 @@ module.exports = {
       ctx.throw(404, 'No se encontró el pedido');
     }
 
-    await releaseProductReservation(order);
+    if (order.orderType === 'gestor_delivery') {
+      if (order.gestorSaleDocumentId) {
+        await strapi.db.query(GESTOR_SALE_UID).update({
+          where: { documentId: order.gestorSaleDocumentId },
+          data: {
+            deliveryOrderDocumentId: '',
+            deliveryStatus: 'Por asignar',
+          },
+        });
+      }
+    } else {
+      await releaseProductReservation(order);
 
-    if (order.status === 'Entregada' && order.saleClosed) {
-      await reverseDeliveredOrder(order);
+      if (order.status === 'Entregada' && order.saleClosed) {
+        await reverseDeliveredOrder(order);
+      }
     }
 
     await strapi.db.query(ORDER_UID).delete({
@@ -1854,6 +1897,12 @@ module.exports = {
         where: { documentId },
         data: { status, cancelledAt: now },
       });
+      if (order.orderType === 'gestor_delivery' && order.gestorSaleDocumentId) {
+        await strapi.db.query(GESTOR_SALE_UID).update({
+          where: { documentId: order.gestorSaleDocumentId },
+          data: { deliveryStatus: 'Cancelada' },
+        });
+      }
       const updatedOrder = await findOrder(documentId);
       ctx.body = {
         data: mapOrder(updatedOrder, { includeMessengerFee: true }),
@@ -1879,6 +1928,17 @@ module.exports = {
           ? { status, confirmedAt: now }
           : { status },
     });
+
+    if (
+      order.orderType === 'gestor_delivery' &&
+      order.gestorSaleDocumentId &&
+      status === 'En camino'
+    ) {
+      await strapi.db.query(GESTOR_SALE_UID).update({
+        where: { documentId: order.gestorSaleDocumentId },
+        data: { deliveryStatus: 'En camino' },
+      });
+    }
 
     const updatedOrder = await findOrder(documentId);
     ctx.body = {
@@ -2115,6 +2175,13 @@ module.exports = {
       where: { documentId },
       data,
     });
+
+    if (order.orderType === 'gestor_delivery' && order.gestorSaleDocumentId) {
+      await strapi.db.query(GESTOR_SALE_UID).update({
+        where: { documentId: order.gestorSaleDocumentId },
+        data: { deliveryStatus: 'En camino' },
+      });
+    }
 
     const updatedOrder = await findOrder(documentId);
     await notifyMessengerAssigned(updatedOrder, messenger);

@@ -10,6 +10,7 @@ const {
   requireGestor,
   buildCode,
   getCommissionPercent,
+  getLatestConfiguration,
   commissionFor,
   createCashMovement,
   findUserByDocumentId,
@@ -19,7 +20,13 @@ const { notifyRecipients } = require('../../../utils/notifications');
 
 const PRODUCT_UID = 'api::product.product';
 const SALE_UID = 'api::gestor-sale.gestor-sale';
+const ORDER_UID = 'api::order.order';
 const RESERVATION_DAYS = 7;
+const DELIVERY_ZONE_FIELDS = {
+  local: 'localDeliveryTax',
+  localFar: 'localFarDeliveryTax',
+  far: 'farDeliveryTax',
+};
 
 function firstMedia(value) {
   return Array.isArray(value) ? value[0] ?? null : value ?? null;
@@ -140,6 +147,12 @@ function mapSale(row, options = {}) {
     paymentStatus: row.paymentStatus || '',
     paymentDocumentId: row.paymentDocumentId || '',
     note: row.note || '',
+    requiresDelivery: Boolean(row.requiresDelivery),
+    deliveryAddress: row.deliveryAddress || '',
+    deliveryZone: row.deliveryZone || '',
+    deliveryTax: Math.round(Number(row.deliveryTax) || 0),
+    deliveryStatus: row.deliveryStatus || '',
+    deliveryOrderDocumentId: row.deliveryOrderDocumentId || '',
     requestedAt: row.requestedAt || row.createdAt || null,
     acceptedAt: row.acceptedAt || null,
     acceptedByDocumentId: row.acceptedByDocumentId || '',
@@ -407,7 +420,16 @@ module.exports = {
       ctx.throw(403, 'No tienes permiso para ver esta configuración');
     }
     const commissionPercent = await getCommissionPercent();
-    ctx.body = { data: { commissionPercent } };
+    const configuration = await getLatestConfiguration();
+    ctx.body = {
+      data: {
+        commissionPercent,
+        localDeliveryTax: Number(configuration?.localDeliveryTax) || 0,
+        localFarDeliveryTax:
+          Number(configuration?.localFarDeliveryTax) || 0,
+        farDeliveryTax: Number(configuration?.farDeliveryTax) || 0,
+      },
+    };
   },
 
   async create(ctx) {
@@ -493,6 +515,36 @@ module.exports = {
       ctx.throw(400, 'Escribe un teléfono de cliente válido');
     }
 
+    const requiresDelivery = body.requiresDelivery === true;
+    const deliveryAddress = normalizeText(body.deliveryAddress);
+    let deliveryZone = normalizeText(body.deliveryZone) || 'local';
+    if (!DELIVERY_ZONE_FIELDS[deliveryZone]) deliveryZone = 'local';
+    let deliveryTax = 0;
+
+    if (requiresDelivery) {
+      if (deliveryAddress.length < 5) {
+        ctx.throw(400, 'Escribe una dirección de entrega válida');
+      }
+      if (
+        body.deliveryTax === undefined ||
+        body.deliveryTax === null ||
+        body.deliveryTax === ''
+      ) {
+        const configuration = await getLatestConfiguration();
+        deliveryTax = Math.max(
+          0,
+          Math.round(
+            Number(configuration?.[DELIVERY_ZONE_FIELDS[deliveryZone]]) || 0,
+          ),
+        );
+      } else {
+        deliveryTax = Math.round(Number(body.deliveryTax));
+        if (!Number.isFinite(deliveryTax) || deliveryTax < 0) {
+          ctx.throw(400, 'El costo de envío no es válido');
+        }
+      }
+    }
+
     const estimatedPrice = Math.round(
       Number(product.sellPrice) || Number(product.outPrice) || 0,
     );
@@ -558,6 +610,11 @@ module.exports = {
           status: 'Pendiente',
           paymentStatus: '',
           note: normalizeText(body.note).slice(0, 500),
+          requiresDelivery,
+          deliveryAddress: requiresDelivery ? deliveryAddress : '',
+          deliveryZone: requiresDelivery ? deliveryZone : '',
+          deliveryTax: requiresDelivery ? deliveryTax : 0,
+          deliveryStatus: requiresDelivery ? 'Por asignar' : '',
           requestedAt: new Date().toISOString(),
         },
       });
@@ -708,6 +765,11 @@ module.exports = {
     if (sale.status === 'Cerrada') {
       await restoreSaleProduct(sale);
       await removeSaleCashIncome(sale);
+      if (sale.deliveryOrderDocumentId) {
+        await strapi.db.query(ORDER_UID).delete({
+          where: { documentId: sale.deliveryOrderDocumentId },
+        });
+      }
     } else {
       await releaseSaleReservation(sale);
     }
@@ -833,6 +895,31 @@ module.exports = {
       ctx.throw(400, 'La comisión no puede superar el precio final');
     }
 
+    const requiresDelivery =
+      body.requiresDelivery === undefined
+        ? Boolean(sale.requiresDelivery)
+        : body.requiresDelivery === true;
+    const deliveryAddress = normalizeText(
+      body.deliveryAddress ?? sale.deliveryAddress,
+    );
+    let deliveryZone = normalizeText(body.deliveryZone ?? sale.deliveryZone);
+    if (!DELIVERY_ZONE_FIELDS[deliveryZone]) deliveryZone = 'local';
+    let deliveryTax =
+      body.deliveryTax === undefined || body.deliveryTax === null || body.deliveryTax === ''
+        ? Math.round(Number(sale.deliveryTax) || 0)
+        : Math.round(Number(body.deliveryTax));
+
+    if (requiresDelivery) {
+      if (deliveryAddress.length < 5) {
+        ctx.throw(400, 'Escribe una dirección de entrega válida');
+      }
+      if (!Number.isFinite(deliveryTax) || deliveryTax < 0) {
+        ctx.throw(400, 'El costo de envío no es válido');
+      }
+    } else {
+      deliveryTax = 0;
+    }
+
     const totalCost = Math.round(Number(product.totalCost) || 0);
     const now = new Date().toISOString();
 
@@ -869,6 +956,41 @@ module.exports = {
       });
     }
 
+    let deliveryOrder = null;
+    if (requiresDelivery) {
+      const image = firstMedia(product.productImage);
+      const createdOrder = await strapi.db.query(ORDER_UID).create({
+        data: {
+          orderCode: buildCode('PED'),
+          orderType: 'gestor_delivery',
+          gestorSaleDocumentId: documentId,
+          status: 'Confirmada',
+          confirmedAt: now,
+          clientDocumentId: clientDocumentId || 'gestor',
+          clientName,
+          clientPhoneNumber: clientPhone || clientName,
+          productDocumentId: sale.productDocumentId,
+          productName: sale.productName || 'Producto',
+          productCategory: sale.productCategory || '',
+          productPrice: 0,
+          basePrice: 0,
+          discountPercent: 0,
+          discountAmount: 0,
+          total: deliveryTax,
+          deliveryAddress,
+          deliveryTax,
+          deliveryZone,
+          note: `Entrega de venta gestor ${sale.saleCode || ''}`.slice(0, 500),
+          items: null,
+          ...(image?.id ? { productImage: image.id } : {}),
+        },
+      });
+      deliveryOrder = await strapi.db.query(ORDER_UID).findOne({
+        where: { documentId: createdOrder.documentId },
+        populate: ['productImage'],
+      });
+    }
+
     await strapi.db.query(SALE_UID).update({
       where: { documentId },
       data: {
@@ -883,6 +1005,12 @@ module.exports = {
         clientName,
         clientPhone,
         productCost: totalCost,
+        requiresDelivery,
+        deliveryAddress: requiresDelivery ? deliveryAddress : '',
+        deliveryZone: requiresDelivery ? deliveryZone : '',
+        deliveryTax: requiresDelivery ? deliveryTax : 0,
+        deliveryStatus: requiresDelivery ? 'Por asignar' : '',
+        deliveryOrderDocumentId: deliveryOrder?.documentId || '',
       },
     });
 
