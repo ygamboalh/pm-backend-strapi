@@ -214,6 +214,7 @@ function renderSharePage(data, rawCode) {
     : `${STORE_PUBLIC_URL}/tienda-online`;
 
   const safeTitle = escapeHtml(title);
+  const safeMetaTitle = escapeHtml('Primera Mano Niquero');
   const safeDescription = escapeHtml(description);
   const safeImage = escapeHtml(image);
   const safeShareUrl = escapeHtml(shareUrl);
@@ -224,12 +225,12 @@ function renderSharePage(data, rawCode) {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeTitle} · Primera Mano Niquero</title>
+    <title>${safeMetaTitle}</title>
     <meta name="description" content="${safeDescription}" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Primera Mano Niquero" />
-    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:title" content="${safeMetaTitle}" />
     <meta property="og:description" content="${safeDescription}" />
     <meta property="og:image" content="${safeImage}" />
     <meta property="og:image:secure_url" content="${safeImage}" />
@@ -237,7 +238,7 @@ function renderSharePage(data, rawCode) {
     <meta property="og:locale" content="es_ES" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:title" content="${safeMetaTitle}" />
     <meta name="twitter:description" content="${safeDescription}" />
     <meta name="twitter:image" content="${safeImage}" />
 
