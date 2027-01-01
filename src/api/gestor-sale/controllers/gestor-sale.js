@@ -16,7 +16,10 @@ const {
   findUserByDocumentId,
   USER_UID,
 } = require('../../../utils/gestor');
-const { notifyRecipients } = require('../../../utils/notifications');
+const {
+  notifyRecipients,
+  notifyMessengerAssigned,
+} = require('../../../utils/notifications');
 
 const PRODUCT_UID = 'api::product.product';
 const SALE_UID = 'api::gestor-sale.gestor-sale';
@@ -153,6 +156,14 @@ function mapSale(row, options = {}) {
     deliveryTax: Math.round(Number(row.deliveryTax) || 0),
     deliveryStatus: row.deliveryStatus || '',
     deliveryOrderDocumentId: row.deliveryOrderDocumentId || '',
+    deliveryOrderCode: options.deliveryOrder?.orderCode || '',
+    deliveryMessengerDocumentId:
+      options.deliveryOrder?.messengerDocumentId || '',
+    deliveryMessengerName: options.deliveryOrder?.messengerName || '',
+    deliveryMessengerPhone: options.deliveryOrder?.messengerPhone || '',
+    deliveryMessengerFee: Math.round(
+      Number(options.deliveryOrder?.messengerFee) || 0,
+    ),
     requestedAt: row.requestedAt || row.createdAt || null,
     acceptedAt: row.acceptedAt || null,
     acceptedByDocumentId: row.acceptedByDocumentId || '',
@@ -382,6 +393,147 @@ async function restoreSaleProduct(sale) {
   });
 }
 
+function isMessengerUser(user) {
+  return roleType(user) === 'mensajero';
+}
+
+function messengerDisplayName(user) {
+  return (
+    normalizeText(user?.clientName) ||
+    normalizeText(user?.username) ||
+    normalizeText(user?.email) ||
+    'Mensajero'
+  );
+}
+
+function deliveryStatusForOrder(order) {
+  if (!order) return 'Por asignar';
+  if (order.status === 'Entregada') return 'Entregada';
+  if (order.status === 'En camino') return 'En camino';
+  if (order.status === 'Cancelada') return 'Cancelada';
+  return order.messengerDocumentId ? 'En camino' : 'Por asignar';
+}
+
+async function fetchDeliveryOrdersBySale(sales) {
+  const ids = [
+    ...new Set(
+      (sales || [])
+        .map((sale) => normalizeText(sale.deliveryOrderDocumentId))
+        .filter(Boolean),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+
+  const orders =
+    (await strapi.db.query(ORDER_UID).findMany({
+      where: { documentId: { $in: ids } },
+      populate: ['productImage'],
+      limit: 500,
+    })) || [];
+  return new Map(orders.map((order) => [order.documentId, order]));
+}
+
+async function createDeliveryOrderForSale({
+  sale,
+  product,
+  now,
+  clientDocumentId = '',
+  clientName = '',
+  clientPhone = '',
+  deliveryAddress = '',
+  deliveryZone = 'local',
+  deliveryTax = 0,
+  messenger = null,
+  messengerFee = 0,
+}) {
+  const image = firstMedia(product?.productImage);
+  const data = {
+    orderCode: buildCode('PED'),
+    orderType: 'gestor_delivery',
+    gestorSaleDocumentId: sale.documentId,
+    status: 'Confirmada',
+    confirmedAt: now,
+    clientDocumentId: clientDocumentId || sale.clientDocumentId || 'gestor',
+    clientName: clientName || sale.clientName || clientPhone || 'Cliente',
+    clientPhoneNumber: clientPhone || sale.clientPhone || clientName || '',
+    productDocumentId: sale.productDocumentId,
+    productName: sale.productName || 'Producto',
+    productCategory: sale.productCategory || '',
+    productPrice: 0,
+    basePrice: 0,
+    discountPercent: 0,
+    discountAmount: 0,
+    total: Math.round(Number(deliveryTax) || 0),
+    deliveryAddress,
+    deliveryTax: Math.round(Number(deliveryTax) || 0),
+    deliveryZone,
+    note: `Entrega de venta gestor ${sale.saleCode || ''}`.slice(0, 500),
+    items: null,
+    ...(image?.id ? { productImage: image.id } : {}),
+  };
+
+  if (messenger) {
+    Object.assign(data, {
+      status: 'En camino',
+      messengerDocumentId: userDocumentId(messenger),
+      messengerName: messengerDisplayName(messenger),
+      messengerPhone: normalizeText(messenger.clientPhoneNumber),
+      messengerFee: Math.max(0, Math.round(Number(messengerFee) || 0)),
+      assignedAt: now,
+      messengerSeenAt: null,
+      messengerPaid: false,
+      messengerPaidAt: null,
+      deliveredByDocumentId: '',
+    });
+  }
+
+  const created = await strapi.db.query(ORDER_UID).create({ data });
+  return strapi.db.query(ORDER_UID).findOne({
+    where: { documentId: created.documentId },
+    populate: ['productImage'],
+  });
+}
+
+async function updateDeliveryOrderForSale(order, data) {
+  await strapi.db.query(ORDER_UID).update({
+    where: { documentId: order.documentId },
+    data: {
+      clientDocumentId:
+        data.clientDocumentId || order.clientDocumentId || 'gestor',
+      clientName:
+        data.clientName ||
+        order.clientName ||
+        data.clientPhone ||
+        order.clientPhoneNumber ||
+        'Cliente',
+      clientPhoneNumber:
+        data.clientPhone ||
+        order.clientPhoneNumber ||
+        data.clientName ||
+        order.clientName ||
+        '',
+      deliveryAddress: data.deliveryAddress,
+      deliveryZone: data.deliveryZone,
+      deliveryTax: Math.round(Number(data.deliveryTax) || 0),
+      total: Math.round(Number(data.deliveryTax) || 0),
+    },
+  });
+  return strapi.db.query(ORDER_UID).findOne({
+    where: { documentId: order.documentId },
+    populate: ['productImage'],
+  });
+}
+
+async function deleteDeliveryOrderForSale(sale) {
+  const documentId = normalizeText(sale?.deliveryOrderDocumentId);
+  if (!documentId) return;
+  const order = await strapi.db.query(ORDER_UID).findOne({
+    where: { documentId },
+  });
+  if (!order) return;
+  await strapi.db.query(ORDER_UID).delete({ where: { documentId } });
+}
+
 async function notifyGestorUser(gestorDocumentId, payload) {
   const user = await findUserByDocumentId(gestorDocumentId);
   if (!user?.id) return;
@@ -396,12 +548,17 @@ async function notifyAdminsRequest(sale, gestorName) {
   const ids = (admins || [])
     .filter((item) => ['authenticated', 'admin'].includes(roleType(item)))
     .map((item) => item.id);
+  const deliveryText = sale.requiresDelivery
+    ? ` El cliente necesita envío a domicilio${
+        sale.deliveryAddress ? `: ${sale.deliveryAddress}` : ''
+      }.`
+    : '';
   await notifyRecipients(ids, {
     type: 'gestor_sale_request',
     title: 'Nueva solicitud de venta',
     body: `${gestorName || 'Un gestor'} solicitó vender "${
       sale.productName
-    }" por ${sale.estimatedPrice ? `$${sale.estimatedPrice}` : 'precio por definir'}.`,
+    }" por ${sale.estimatedPrice ? `$${sale.estimatedPrice}` : 'precio por definir'}.${deliveryText}`,
     url: '/solicitudes-venta',
     data: {
       saleDocumentId: sale.documentId,
@@ -647,8 +804,14 @@ module.exports = {
     });
     const commissionPercent = await getCommissionPercent();
     const withImages = await attachMissingProductImages(sales || []);
+    const deliveryOrders = await fetchDeliveryOrdersBySale(withImages);
     ctx.body = {
-      data: withImages.map((sale) => mapSale(sale, { ctx })),
+      data: withImages.map((sale) =>
+        mapSale(sale, {
+          ctx,
+          deliveryOrder: deliveryOrders.get(sale.deliveryOrderDocumentId),
+        }),
+      ),
       meta: { commissionPercent },
     };
   },
@@ -669,9 +832,14 @@ module.exports = {
     });
     const commissionPercent = await getCommissionPercent();
     const withImages = await attachMissingProductImages(sales || []);
+    const deliveryOrders = await fetchDeliveryOrdersBySale(withImages);
     ctx.body = {
       data: withImages.map((sale) =>
-        mapSale(sale, { admin: true, ctx }),
+        mapSale(sale, {
+          admin: true,
+          ctx,
+          deliveryOrder: deliveryOrders.get(sale.deliveryOrderDocumentId),
+        }),
       ),
       meta: { commissionPercent },
     };
@@ -692,9 +860,15 @@ module.exports = {
       ctx.throw(400, 'Solo se puede cancelar una solicitud pendiente');
     }
     await releaseSaleReservation(sale);
+    await deleteDeliveryOrderForSale(sale);
     const updated = await strapi.db.query(SALE_UID).update({
       where: { documentId },
-      data: { status: 'Cancelada' },
+      data: {
+        status: 'Cancelada',
+        ...(sale.requiresDelivery
+          ? { deliveryStatus: 'Cancelada', deliveryOrderDocumentId: '' }
+          : {}),
+      },
     });
     ctx.body = { data: mapSale(updated, { ctx }) };
   },
@@ -703,6 +877,7 @@ module.exports = {
     const user = await getAuthUser(ctx);
     requireAdmin(user);
     const documentId = normalizeText(ctx.params.documentId);
+    const body = ctx.request.body?.data ?? ctx.request.body ?? {};
     const sale = await strapi.db.query(SALE_UID).findOne({
       where: { documentId },
     });
@@ -711,17 +886,98 @@ module.exports = {
       ctx.throw(400, 'Esta solicitud ya fue procesada');
     }
 
+    const requiresDelivery = Boolean(sale.requiresDelivery);
+    let messenger = null;
+    let messengerFee = 0;
+
+    if (requiresDelivery) {
+      const messengerDocumentId = normalizeText(body.messengerDocumentId);
+      if (!messengerDocumentId) {
+        ctx.throw(400, 'Selecciona un mensajero para la entrega');
+      }
+      messenger = await strapi.db.query(USER_UID).findOne({
+        where: { documentId: messengerDocumentId },
+        populate: ['role'],
+      });
+      if (!messenger || !isMessengerUser(messenger)) {
+        ctx.throw(404, 'No se encontró el mensajero');
+      }
+      if (messenger.blocked) {
+        ctx.throw(400, 'El mensajero está bloqueado');
+      }
+
+      if (
+        body.messengerFee === undefined ||
+        body.messengerFee === null ||
+        body.messengerFee === ''
+      ) {
+        messengerFee = Math.max(0, Math.round(Number(sale.deliveryTax) || 0));
+      } else {
+        const parsedFee = Number(body.messengerFee);
+        if (!Number.isFinite(parsedFee) || parsedFee < 0) {
+          ctx.throw(400, 'La tarifa del mensajero no es válida');
+        }
+        messengerFee = Math.round(parsedFee);
+      }
+    }
+
     const productReservedByRequest = await reserveProductForSale(sale);
     const now = new Date().toISOString();
-    await strapi.db.query(SALE_UID).update({
-      where: { documentId },
-      data: {
-        status: 'Aceptada',
-        acceptedAt: now,
-        acceptedByDocumentId: userDocumentId(user),
-        productReservedByRequest,
-      },
-    });
+    let deliveryOrder = null;
+
+    try {
+      if (requiresDelivery) {
+        const product = await strapi.db.query(PRODUCT_UID).findOne({
+          where: {
+            documentId: sale.productDocumentId,
+            publishedAt: { $notNull: true },
+          },
+          populate: ['productImage'],
+        });
+        deliveryOrder = await createDeliveryOrderForSale({
+          sale,
+          product,
+          now,
+          clientDocumentId: sale.clientDocumentId || '',
+          clientName: sale.clientName || sale.clientPhone || 'Cliente',
+          clientPhone: sale.clientPhone || '',
+          deliveryAddress: sale.deliveryAddress || '',
+          deliveryZone: sale.deliveryZone || 'local',
+          deliveryTax: Math.round(Number(sale.deliveryTax) || 0),
+          messenger,
+          messengerFee,
+        });
+      }
+
+      await strapi.db.query(SALE_UID).update({
+        where: { documentId },
+        data: {
+          status: 'Aceptada',
+          acceptedAt: now,
+          acceptedByDocumentId: userDocumentId(user),
+          productReservedByRequest,
+          ...(requiresDelivery
+            ? {
+                deliveryStatus: deliveryStatusForOrder(deliveryOrder),
+                deliveryOrderDocumentId: deliveryOrder?.documentId || '',
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      if (deliveryOrder?.documentId) {
+        await strapi.db.query(ORDER_UID).delete({
+          where: { documentId: deliveryOrder.documentId },
+        });
+      }
+      if (!sale.productReservedByRequest && productReservedByRequest) {
+        await releaseSaleReservation({
+          ...sale,
+          productReservedByRequest: true,
+        });
+      }
+      throw error;
+    }
 
     const updated = await strapi.db.query(SALE_UID).findOne({
       where: { documentId },
@@ -740,7 +996,17 @@ module.exports = {
       dedupeKey: `gestor-sale-accepted:${sale.documentId}`,
     });
 
-    ctx.body = { data: mapSale(updated, { admin: true, ctx }) };
+    if (deliveryOrder && messenger) {
+      await notifyMessengerAssigned(deliveryOrder, messenger);
+    }
+
+    ctx.body = {
+      data: mapSale(updated, {
+        admin: true,
+        ctx,
+        deliveryOrder,
+      }),
+    };
   },
 
   async remove(ctx) {
@@ -765,14 +1031,10 @@ module.exports = {
     if (sale.status === 'Cerrada') {
       await restoreSaleProduct(sale);
       await removeSaleCashIncome(sale);
-      if (sale.deliveryOrderDocumentId) {
-        await strapi.db.query(ORDER_UID).delete({
-          where: { documentId: sale.deliveryOrderDocumentId },
-        });
-      }
     } else {
       await releaseSaleReservation(sale);
     }
+    await deleteDeliveryOrderForSale(sale);
 
     await strapi.db.query(SALE_UID).delete({ where: { documentId } });
     ctx.body = { data: { ok: true, documentId } };
@@ -791,12 +1053,16 @@ module.exports = {
       ctx.throw(400, 'La solicitud ya fue procesada');
     }
     await releaseSaleReservation(sale);
+    await deleteDeliveryOrderForSale(sale);
     const updated = await strapi.db.query(SALE_UID).update({
       where: { documentId },
       data: {
         status: 'Rechazada',
         rejectedAt: new Date().toISOString(),
         rejectionReason: normalizeText(body.reason).slice(0, 300),
+        ...(sale.requiresDelivery
+          ? { deliveryStatus: 'Cancelada', deliveryOrderDocumentId: '' }
+          : {}),
       },
     });
     await notifyGestorUser(sale.gestorDocumentId, {
@@ -920,6 +1186,23 @@ module.exports = {
       deliveryTax = 0;
     }
 
+    const existingDeliveryOrder = sale.deliveryOrderDocumentId
+      ? await strapi.db.query(ORDER_UID).findOne({
+          where: { documentId: sale.deliveryOrderDocumentId },
+          populate: ['productImage'],
+        })
+      : null;
+    if (
+      !requiresDelivery &&
+      existingDeliveryOrder &&
+      ['En camino', 'Entregada'].includes(existingDeliveryOrder.status)
+    ) {
+      ctx.throw(
+        400,
+        'La entrega ya fue asignada al mensajero y no se puede quitar',
+      );
+    }
+
     const totalCost = Math.round(Number(product.totalCost) || 0);
     const now = new Date().toISOString();
 
@@ -958,36 +1241,40 @@ module.exports = {
 
     let deliveryOrder = null;
     if (requiresDelivery) {
-      const image = firstMedia(product.productImage);
-      const createdOrder = await strapi.db.query(ORDER_UID).create({
-        data: {
-          orderCode: buildCode('PED'),
-          orderType: 'gestor_delivery',
-          gestorSaleDocumentId: documentId,
-          status: 'Confirmada',
-          confirmedAt: now,
-          clientDocumentId: clientDocumentId || 'gestor',
+      if (
+        existingDeliveryOrder &&
+        existingDeliveryOrder.status !== 'Cancelada'
+      ) {
+        deliveryOrder = await updateDeliveryOrderForSale(
+          existingDeliveryOrder,
+          {
+            clientDocumentId,
+            clientName,
+            clientPhone,
+            deliveryAddress,
+            deliveryZone,
+            deliveryTax,
+          },
+        );
+      } else {
+        deliveryOrder = await createDeliveryOrderForSale({
+          sale,
+          product,
+          now,
+          clientDocumentId,
           clientName,
-          clientPhoneNumber: clientPhone || clientName,
-          productDocumentId: sale.productDocumentId,
-          productName: sale.productName || 'Producto',
-          productCategory: sale.productCategory || '',
-          productPrice: 0,
-          basePrice: 0,
-          discountPercent: 0,
-          discountAmount: 0,
-          total: deliveryTax,
+          clientPhone,
           deliveryAddress,
-          deliveryTax,
           deliveryZone,
-          note: `Entrega de venta gestor ${sale.saleCode || ''}`.slice(0, 500),
-          items: null,
-          ...(image?.id ? { productImage: image.id } : {}),
-        },
-      });
-      deliveryOrder = await strapi.db.query(ORDER_UID).findOne({
-        where: { documentId: createdOrder.documentId },
-        populate: ['productImage'],
+          deliveryTax,
+        });
+      }
+    } else if (
+      existingDeliveryOrder &&
+      existingDeliveryOrder.status !== 'Entregada'
+    ) {
+      await strapi.db.query(ORDER_UID).delete({
+        where: { documentId: existingDeliveryOrder.documentId },
       });
     }
 
@@ -1009,7 +1296,9 @@ module.exports = {
         deliveryAddress: requiresDelivery ? deliveryAddress : '',
         deliveryZone: requiresDelivery ? deliveryZone : '',
         deliveryTax: requiresDelivery ? deliveryTax : 0,
-        deliveryStatus: requiresDelivery ? 'Por asignar' : '',
+        deliveryStatus: requiresDelivery
+          ? deliveryStatusForOrder(deliveryOrder)
+          : '',
         deliveryOrderDocumentId: deliveryOrder?.documentId || '',
       },
     });
@@ -1030,6 +1319,12 @@ module.exports = {
       dedupeKey: `gestor-sale-closed:${sale.documentId}`,
     });
 
-    ctx.body = { data: mapSale(updated, { admin: true, ctx }) };
+    ctx.body = {
+      data: mapSale(updated, {
+        admin: true,
+        ctx,
+        deliveryOrder,
+      }),
+    };
   },
 };
