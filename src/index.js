@@ -514,7 +514,15 @@ module.exports = {
     await grantPermissions(
       strapi,
       'api::gestor-sale.gestor-sale',
-      ['getSettings', 'list', 'close', 'reject', 'remove', 'accept'],
+      [
+        'getSettings',
+        'list',
+        'close',
+        'reject',
+        'remove',
+        'accept',
+        'createManual',
+      ],
       'authenticated',
     );
     await grantPermissions(

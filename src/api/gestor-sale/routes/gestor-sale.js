@@ -21,6 +21,12 @@ module.exports = {
       config: { policies: [], middlewares: [] },
     },
     {
+      method: 'POST',
+      path: '/gestor-sales/manual',
+      handler: 'gestor-sale.createManual',
+      config: { policies: [], middlewares: [] },
+    },
+    {
       method: 'PUT',
       path: '/gestor-sales/:documentId/cancel',
       handler: 'gestor-sale.cancelMine',
